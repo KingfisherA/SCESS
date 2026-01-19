@@ -14,7 +14,7 @@ add_dependencies("SCESS"
 )
 target_include_directories("SCESS" PRIVATE
   ${SCESS_SRC_DIR}
-  ${GENG_INCLUDE_DIRS}
+  ${DAHLIA_INCLUDE_DIRS}
   ${IMGUI_INCLUDE_DIRS}
   ${SCESS_LIB_DIR}/cppitertools
   ${SCESS_LIB_DIR}/JSON/include
@@ -31,7 +31,7 @@ target_compile_definitions("SCESS" PRIVATE
 target_link_libraries("SCESS" PRIVATE
   fmt
   QuantumSCESS
-  ${GENG_TOOLS_LIBRARIES}
+  ${DHALIA_TOOLS_LIBRARIES}
   Boost::filesystem
   $<TARGET_NAME_IF_EXISTS:Libint2::int2>
   $<TARGET_NAME_IF_EXISTS:Libint2::libint2>

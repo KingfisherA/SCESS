@@ -82,7 +82,7 @@ find_library(LIB_LAPACKE lapacke REQUIRED)
 
 target_include_directories("QuantumSCESS" PRIVATE
   ${SCESS_SRC_DIR}
-  ${GENG_INCLUDE_DIRS}
+  ${DAHLIA_INCLUDE_DIRS}
   ${IMGUI_INCLUDE_DIRS}
   ${SCESS_LIB_DIR}/cppitertools
   ${SCESS_LIB_DIR}/JSON/include
@@ -98,7 +98,7 @@ target_link_libraries("QuantumSCESS" PRIVATE
   Boost::filesystem
   $<TARGET_NAME_IF_EXISTS:Boost::math>
   $<TARGET_NAME_IF_EXISTS:Boost::preprocessor>
-  ${GENG_TOOLS_LIBRARIES}
+  ${DHALIA_TOOLS_LIBRARIES}
   $<TARGET_NAME_IF_EXISTS:Libint2::int2>
   $<TARGET_NAME_IF_EXISTS:Libint2::libint2>
   Libxc::xc

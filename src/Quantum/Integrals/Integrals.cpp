@@ -5,7 +5,7 @@
 #include <libint2.hpp>
 #include <memory_resource>
 //
-#include "GraphicsEngine/Tools/Threading.h"
+#include "Dahlia/Tools/Threading.h"
 //
 #include "IntegralTransforms.h"
 #include "Integrals.h"
@@ -25,7 +25,7 @@ using namespace Utils;
 //
 MolInts EvaluateMolecularIntegrals(const BasisSet &basisSet,
                                    const std::vector<Atom> &atoms,
-                                   const GEng::Thread *thread) {
+                                   const DH::Thread *thread) {
   Eigen::MatrixXd S =
       Eigen::MatrixXd::Zero(basisSet.GetNoCGFs(), basisSet.GetNoCGFs());
   Eigen::MatrixXd T =
@@ -315,7 +315,7 @@ Eigen::MatrixXd CalculateKineticMatrix(const BasisSet &basisSet) {
 #pragma region Two Electron Integrals
 //
 TEITensor EvaluateERITensor(const BasisSet &basisSet,
-                            const GEng::Thread *thread) {
+                            const DH::Thread *thread) {
   TEITensor returnTensor(
       (Eigen::Index)basisSet.GetNoCGFs(), (Eigen::Index)basisSet.GetNoCGFs(),
       (Eigen::Index)basisSet.GetNoCGFs(), (Eigen::Index)basisSet.GetNoCGFs());
@@ -344,7 +344,7 @@ TEITensor EvaluateERITensor(const BasisSet &basisSet,
 }
 
 TEITensor ERITensorMultithread(const BasisSet &basisSet,
-                               const GEng::Thread *parentThread) {
+                               const DH::Thread *parentThread) {
   using IdxTuple = Eigen::Vector4<uint8_t>;
   using YoshMap_T = std::unordered_map<size_t, std::vector<IdxTuple>>;
 
@@ -376,12 +376,12 @@ TEITensor ERITensorMultithread(const BasisSet &basisSet,
       return {};
 
   constexpr size_t NUM_THREADS = 7;
-  GEng::Thread threads[NUM_THREADS];
+  DH::Thread threads[NUM_THREADS];
 
   using IntResultMap_T = std::unordered_map<size_t, double>;
   IntResultMap_T integralResultMaps[NUM_THREADS + 1];
 
-  auto threadWorker = [](const GEng::Thread *thread, const YoshMap_T &yoshIdxMap,
+  auto threadWorker = [](const DH::Thread *thread, const YoshMap_T &yoshIdxMap,
                          const BasisSet &basisSet,
                          IntResultMap_T &integralResult, size_t startingIdx,
                          size_t chunkSize) {

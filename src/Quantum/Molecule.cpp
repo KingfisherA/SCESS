@@ -2,7 +2,7 @@
 #include <fstream>
 #include <map>
 //
-#include "GraphicsEngine/Tools/Strings.h"
+#include "Dahlia/Tools/Strings.h"
 //
 #include "Quantum/Molecule.h"
 #include "Quantum/Basis/BasisSet.h"
@@ -16,7 +16,7 @@ namespace SCESS
 {
     //
     //
-    using namespace GEng;
+    using namespace DH;
     //
     //
     static std::map<std::string, int> atomicSymbolToCharge = {

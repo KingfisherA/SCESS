@@ -49,7 +49,7 @@ find_library(LIB_nfd nfd REQUIRED
 target_include_directories("ViewerSCESS" PRIVATE
   ${SCESS_SRC_DIR}
   ${SCESS_LIB_DIR}/ImPlot
-  ${GENG_INCLUDE_DIRS}
+  ${DAHLIA_INCLUDE_DIRS}
   ${IMGUI_INCLUDE_DIRS}
   ${SCESS_LIB_DIR}/cppitertools
   ${SCESS_LIB_DIR}/JSON/include
@@ -60,7 +60,7 @@ target_include_directories("ViewerSCESS" PRIVATE
 target_link_libraries("ViewerSCESS" PRIVATE
   fmt
   QuantumSCESS
-  ${GENG_LIBRARIES}
+  ${DAHLIA_LIBRARIES}
   ImPlot
   ${LIB_nfd}
   Boost::filesystem
