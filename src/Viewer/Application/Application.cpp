@@ -39,7 +39,7 @@ int main(int argc, char **argv) {
     //Initilise libint2
     Integrals::LibInt::InitLibInt();
 
-    if (!Res::AssetsFolder::Get().Init() || !app.Init(DH::GraphicsAPI::OpenGL, 4, 6)) {
+    if (!Res::AssetsFolder::Get().Init() || !app.Init(DH::GraphicsAPI::OpenGL, 4, 0)) {
         std::cout << "Failed to initialise SCESS application. Program will now close. \n";
         std::cout << "Press any key to continue...\n";
 
@@ -90,9 +90,10 @@ namespace SCESS::Viewer {
         this->mRenderViewport = true;
         this->mViewportName = "Molecule View";
 
-        float dpiFactor = mWindow->GetContentScaling().x;
-        mWindow->SetSize(size_t((float) mWindow->GetWidth() * dpiFactor),
-                         size_t((float) mWindow->GetHeight() * dpiFactor));
+        float dpiFactor = mWindow->GetContentScaling().x * 0.1f;
+        // mWindow->SetSize(size_t((float) mWindow->GetWidth() * dpiFactor),
+        //                  size_t((float) mWindow->GetHeight() * dpiFactor));
+        mWindow->SetSize(800, 600);
 
         GPUContext *ctx = GPUContext::Get();
         ctx->SetDepthTest(false);
@@ -153,7 +154,7 @@ namespace SCESS::Viewer {
         ImVec2 center = ImGui::GetMainViewport()->GetCenter();
         ImGui::SetNextWindowPos(center, 0, ImVec2(0.5f, 0.5f));
 
-        float dpiFactor = mWindow->GetContentScaling().x;
+        float dpiFactor = mWindow->GetContentScaling().x * 0.5f;
         ImGui::SetNextWindowSize({600.0f * dpiFactor, 600.0f * dpiFactor});
         if (ImGui::BeginPopup("splashScreenPopup")) {
             float imgWidth = 350.0f * dpiFactor;
