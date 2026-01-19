@@ -1,5 +1,5 @@
 //Class for performing integral calculations
-//Code modified from https://github.com/ifilot/pyqint?tab=readme-ov-file
+//Code modified from https://github.com/ifilot/pyqint.git
 
 #include<Quantum/Q_PCH.h>
 #include<libint2.hpp>

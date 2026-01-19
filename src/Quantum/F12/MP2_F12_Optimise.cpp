@@ -1,3 +1,5 @@
+// Adapted from https://github.com/mkodrycka/mp2f12.git
+
 #include<Quantum/Q_PCH.h>
 #include "F12.h"
 //
