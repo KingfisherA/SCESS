@@ -144,7 +144,7 @@ namespace SCESS::Viewer {
         }
 
         // Load as RGBA8 so Metal/Vulkan don't have to expand RGB on upload
-        TextureLoader loader(Res::AssetsFolder::Get().GetResourcePath("Icon/SCESS Small.png").string(), 4);
+        TextureLoader loader(Res::AssetsFolder::Get().GetResourcePath("Icon/SCESS Icon.png").string(), 4);
         mAppIcon = Texture2D::Create(loader);
 
         return true;

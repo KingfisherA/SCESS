@@ -7,6 +7,7 @@
 #   build/QuantumSCESS   libQuantumSCESS, the shared library with the quantum chemistry code
 #   build/SCESS          SCESS, the command line driver
 #   build/ViewerSCESS    ViewerSCESS, the graphical viewer
+#                        (macOS: ViewerSCESS.app via cmake --build build --target ViewerSCESSApp)
 #   build/Dahlia         libDahlia, the graphics engine (built from SCESS_DAHLIA_DIR)
 
 # 3.24 for $<LINK_LIBRARY:FRAMEWORK,...> (also Dahlia's minimum)
