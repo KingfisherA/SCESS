@@ -84,6 +84,7 @@ int main(int argc, char *argv[]) {
     CCQMC,
     MP2_F12_Fixed,
     MP2_F12_Opt,
+    CCSD_F12b,
     CCSD_QMC_MP2_F12
   } selectedMethod;
   enum class MoleculeEnum : int { H2, LiH, NH3, H2O } selectedMol;
@@ -99,6 +100,7 @@ int main(int argc, char *argv[]) {
       {"ccqmc", MethodEnum::CCQMC},
       {"mp2_f12_fixed", MethodEnum::MP2_F12_Fixed},
       {"mp2_f12_opt", MethodEnum::MP2_F12_Opt},
+      {"ccsd_f12b", MethodEnum::CCSD_F12b},
       {"ccsd_qmc_mp2_f12", MethodEnum::CCSD_QMC_MP2_F12}};
   std::unordered_map<std::string, MoleculeEnum> moleculeMap = {
       {"H2", MoleculeEnum::H2},
@@ -196,6 +198,7 @@ int main(int argc, char *argv[]) {
   const char *cabsBasisSet = nullptr;
   if (selectedMethod == MethodEnum::MP2_F12_Fixed ||
       selectedMethod == MethodEnum::MP2_F12_Opt ||
+      selectedMethod == MethodEnum::CCSD_F12b ||
       selectedMethod == MethodEnum::CCSD_QMC_MP2_F12) {
     if (options.contains("CABS")) {
       const BasisSetInfo *cabsInfo = BasisLibrary::Find(options.at("CABS"));
@@ -259,6 +262,10 @@ int main(int argc, char *argv[]) {
     Driver::MP2_F12_Optimise(selectedBasisSet.c_str(), cabsBasisSet, mol,
                              moleculeName);
     break;
+  case MethodEnum::CCSD_F12b:
+    Driver::CCSD_F12b(selectedBasisSet.c_str(), cabsBasisSet, mol,
+                      moleculeName);
+    break;
   case MethodEnum::CCSD_QMC_MP2_F12:
     Driver::CCSD_QMC_MP2_F12(selectedBasisSet.c_str(), cabsBasisSet, mol,
                              moleculeName);
@@ -310,6 +317,7 @@ void PrintHelpDialog() {
       "        - MP2_F12_Fixed = MP2 F12 theory with the fixed amplitude "
       "approximation \n"
       "        - MP2_F12_Opt   = MP2 F12 theory with the optimised amplitudes\n"
+      "        - CCSD_F12b     = CCSD-F12b with the 3C(FIX) ansatz\n"
       "\n");
   fmt::print(fg(fmt::color::crimson) | fmt::emphasis::bold, "    QMC + F12\n");
   fmt::print(

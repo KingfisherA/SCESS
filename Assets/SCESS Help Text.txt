@@ -23,6 +23,7 @@ SCESS [method] [molecule] [basis set] [additional options]
     F12:
         - MP2_F12_Fixed = MP2 F12 theory with the fixed amplitude approximation 
         - MP2_F12_Opt   = MP2 F12 theory with the optimised amplitudes
+        - CCSD_F12b     = CCSD-F12b with the 3C(FIX) ansatz
 
     QMC + F12:
         - CCSD_QMC_MP2_F12 = CCSD-QMC with first-order T2' operator
