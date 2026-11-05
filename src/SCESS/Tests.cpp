@@ -2,10 +2,6 @@
 #include <string>
 
 #include "Resources/AssetFolder.h"
-// libint2 reads basis sets from DATADIR; its CMake target defines it, so replace it with Assets/Basis
-#undef DATADIR
-#define DATADIR                                                                \
-  SCESS::Res::AssetsFolder::Get().GetResourcePath("Basis").string()
 #include <fmt/color.h>
 #include <fmt/format.h>
 #include <libint2/basis.h>
@@ -79,7 +75,8 @@ static bool CheckEnergy(const char *label, double value, double reference,
 void ProfileMolInts() {
   Molecule hydrogen = Molecule::GenerateWaterMolecule();
 
-  libint2::BasisSet basisSet("sto-3g", hydrogen.GetAtomsLibInt());
+  libint2::BasisSet basisSet =
+      BasisLibrary::LoadLibIntBasisSet("sto-3g", hydrogen.GetAtomsLibInt());
 
   libint2::Engine intEngine =
       libint2::Engine(libint2::Operator::coulomb, basisSet.max_nprim(),
@@ -575,7 +572,7 @@ void TestUHF() {
 
   auto h2Atoms = hydrogenMolecule.GetAtomsLibInt();
 
-  libint2::BasisSet basisSet("cc-pVDZ", h2Atoms);
+  libint2::BasisSet basisSet = BasisLibrary::LoadLibIntBasisSet("cc-pVDZ", h2Atoms);
 
   Integrals::MolInts mints =
       Integrals::LibInt::EvaluateMolecularIntegrals(basisSet, h2Atoms);
@@ -678,6 +675,30 @@ int RunRegressionTests() {
                 Reference::H2_MP2_F12_FIXED, 1e-8);
     CheckEnergy("E(F12 MP2, optimised)", RunF12(true).E_F12_MP2,
                 Reference::H2_MP2_F12_OPT, 1e-8);
+  }
+
+  fmt::print(fmt::emphasis::bold, "\n--- Basis set library ---\n");
+  {
+    auto CheckName = [](const char *label, const std::string &value,
+                        const std::string &reference) {
+      const bool pass = value == reference;
+      fmt::print(pass ? fg(fmt::color::green) : fg(fmt::color::crimson),
+                 "  [{}] {}: {} (reference {})\n", pass ? "PASS" : "FAIL",
+                 label, value, reference);
+      if (!pass)
+        gFailures++;
+    };
+    auto Found = [](const char *name) -> std::string {
+      const BasisSetInfo *info = BasisLibrary::Find(name);
+      return info ? info->name : "<not found>";
+    };
+    CheckName("Find(6-31g**)", Found("6-31g**"), "6-31G(d,p)");
+    CheckName("Find(CC-PVDZ)", Found("CC-PVDZ"), "cc-pVDZ");
+    CheckName("DefaultCABS(cc-pVTZ-F12)",
+              BasisLibrary::DefaultCABS("cc-pVTZ-F12"), "cc-pVTZ-F12-OptRI");
+    CheckName("DefaultCABS(cc-pVDZ)", BasisLibrary::DefaultCABS("cc-pVDZ"),
+              "aug-cc-pVDZ-OptRI");
+    CheckName("DefaultCABS(sto-3g)", BasisLibrary::DefaultCABS("sto-3g"), "");
   }
 
   if (gFailures == 0)
