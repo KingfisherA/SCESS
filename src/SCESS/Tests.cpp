@@ -677,6 +677,29 @@ int RunRegressionTests() {
                 Reference::H2_MP2_F12_OPT, 1e-8);
   }
 
+  fmt::print(fmt::emphasis::bold,
+             "\n--- Closed-shell (spatial orbital) CCSD ---\n");
+  {
+    Molecule h2 = Molecule::GenerateHydrogenMolecule();
+    BasisSet h2Basis("sto-3g", h2);
+    Integrals::MolInts h2Ints;
+    HF::HF_Wfn h2RHF = RunRHF(h2, h2Basis, h2Ints);
+    CheckEnergy("H2 E(CCSD correlation)",
+                CC::RCCSD_DIIS(h2RHF, h2Ints).E_CCSD, Reference::H2_CCSD,
+                1e-8);
+
+    Molecule water = Molecule::GenerateWaterMolecule();
+    BasisSet waterBasis("sto-3g", water);
+    Integrals::MolInts waterInts;
+    HF::HF_Wfn waterRHF = RunRHF(water, waterBasis, waterInts);
+    const double E_RCCSD = CC::RCCSD_DIIS(waterRHF, waterInts).E_CCSD;
+    CheckEnergy("H2O E(CCSD correlation)", E_RCCSD, Reference::H2O_CCSD, 1e-7);
+    // Same integrals and orbitals, so the spin-orbital CCSD must agree to its
+    // convergence threshold
+    CheckEnergy("H2O E(CCSD), spatial vs spin orbitals", E_RCCSD,
+                CC::CCSD_DIIS(waterRHF, waterInts).E_CCSD, 1e-6);
+  }
+
   fmt::print(fmt::emphasis::bold, "\n--- Basis set library ---\n");
   {
     auto CheckName = [](const char *label, const std::string &value,
