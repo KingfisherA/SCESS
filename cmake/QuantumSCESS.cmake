@@ -62,6 +62,9 @@ target_include_directories(QuantumSCESS PUBLIC
 )
 
 target_compile_definitions(QuantumSCESS
+  PUBLIC
+    # Fallback assets location when no settings.json or bundled Assets folder is found
+    SCESS_SOURCE_ASSETS_DIR="${SCESS_ASSETS_DIR}"
   PRIVATE
     EIGEN_USE_BLAS
     EIGEN_USE_LAPACKE

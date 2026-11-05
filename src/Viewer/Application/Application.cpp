@@ -104,6 +104,19 @@ namespace SCESS::Viewer {
         mCam.SetZoom(10.0f);
         UpdateProjectionMatrix();
 
+        // The window layout is saved per user (the working directory may not be writable, e.g. "/" for
+        // the macOS app bundle), starting from the default layout in Assets on first run
+        {
+            namespace fs = boost::filesystem;
+            const fs::path iniPath = Res::AssetsFolder::GetUserDataDirectory() / "imgui.ini";
+            boost::system::error_code ec;
+            if (!fs::exists(iniPath, ec))
+                fs::copy_file(Res::AssetsFolder::Get().GetResourcePath("imgui.ini"), iniPath, ec);
+            static std::string sIniFilename; // ImGui keeps the pointer
+            sIniFilename = iniPath.string();
+            ImGui::GetIO().IniFilename = sIniFilename.c_str();
+        }
+
         // Load as RGBA8 so Metal/Vulkan don't have to expand RGB on upload
         TextureLoader loader(Res::AssetsFolder::Get().GetResourcePath("Icon/SCESS Small.png").string(), 4);
         mAppIcon = Texture2D::Create(loader);
