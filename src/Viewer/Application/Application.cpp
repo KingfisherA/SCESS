@@ -14,6 +14,7 @@
 
 #include "Viewer/GUI/CalculationLayer.h"
 #include <filesystem>
+#include <string_view>
 
 #include "xc.h"
 #include "Quantum/CC/CC.h"
@@ -35,12 +36,37 @@ int main(int argc, char **argv) {
 
     using namespace SCESS;
 
+    // Metal is the default on macOS, OpenGL 4.1 elsewhere. Override with --metal, --vulkan or --opengl.
+#ifdef __APPLE__
+    DH::GraphicsAPI api = DH::GraphicsAPI::Metal;
+    uint32_t apiMajor = 0, apiMinor = 0;
+#else
+    DH::GraphicsAPI api = DH::GraphicsAPI::OpenGL;
+    uint32_t apiMajor = 4, apiMinor = 1;
+#endif
+    for (int i = 1; i < argc; i++) {
+        const std::string_view arg = argv[i];
+        if (arg == "--metal") {
+            api = DH::GraphicsAPI::Metal;
+            apiMajor = 0;
+            apiMinor = 0;
+        } else if (arg == "--vulkan") {
+            api = DH::GraphicsAPI::Vulkan;
+            apiMajor = 1;
+            apiMinor = 3;
+        } else if (arg == "--opengl") {
+            api = DH::GraphicsAPI::OpenGL;
+            apiMajor = 4;
+            apiMinor = 1;
+        }
+    }
+
     Viewer::Application app;
 
     //Initilise libint2
     Integrals::LibInt::InitLibInt();
 
-    if (!Res::AssetsFolder::Get().Init() || !app.Init(DH::GraphicsAPI::OpenGL, 4, 0)) {
+    if (!Res::AssetsFolder::Get().Init() || !app.Init(api, apiMajor, apiMinor)) {
         std::cout << "Failed to initialise SCESS application. Program will now close. \n";
         std::cout << "Press any key to continue...\n";
 
