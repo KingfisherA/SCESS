@@ -45,6 +45,7 @@ add_library(QuantumSCESS SHARED
   "${SCESS_SRC_DIR}/Quantum/F12/F12SinglesCorrection.cpp"
   "${SCESS_SRC_DIR}/Tensor/TensorOperations.h"
   "${SCESS_SRC_DIR}/Tensor/TensorEinsum.h"
+  "${SCESS_SRC_DIR}/Tensor/TensorParallel.h"
   "${SCESS_SRC_DIR}/Tensor/TensorSlice.h"
   "${SCESS_SRC_DIR}/Quantum/F12/MP2_F12_Fixed.cpp"
   "${SCESS_SRC_DIR}/Quantum/F12_QMC/F12_QMC.h"
@@ -65,6 +66,9 @@ target_compile_definitions(QuantumSCESS
   PUBLIC
     # Fallback assets location when no settings.json or bundled Assets folder is found
     SCESS_SOURCE_ASSETS_DIR="${SCESS_ASSETS_DIR}"
+    # Enables Eigen's ThreadPoolDevice for the multithreaded tensor contractions (Tensor/TensorParallel.h). Must be
+    # defined identically in every translation unit which includes the Eigen Tensor module
+    EIGEN_USE_THREADS
   PRIVATE
     EIGEN_USE_BLAS
     EIGEN_USE_LAPACKE
