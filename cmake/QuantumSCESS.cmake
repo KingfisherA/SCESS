@@ -22,6 +22,7 @@ add_library(QuantumSCESS SHARED
   "${SCESS_SRC_DIR}/Quantum/F12/CCSD_F12b.cpp"
   "${SCESS_SRC_DIR}/Quantum/F12/F12Setup.cpp"
   "${SCESS_SRC_DIR}/Quantum/HF/HF.h"
+  "${SCESS_SRC_DIR}/Quantum/HF/DIIS.h"
   "${SCESS_SRC_DIR}/Quantum/HF/RHF.cpp"
   "${SCESS_SRC_DIR}/Quantum/HF/UHF.cpp"
   "${SCESS_SRC_DIR}/Quantum/Integrals/Grid/AtomicGrid.cpp"
