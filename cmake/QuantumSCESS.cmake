@@ -11,6 +11,7 @@ add_library(QuantumSCESS SHARED
   "${SCESS_SRC_DIR}/Quantum/CC/CCSD.cpp"
   "${SCESS_SRC_DIR}/Quantum/CC/CCSD_T.cpp"
   "${SCESS_SRC_DIR}/Quantum/CC/RCCSD.cpp"
+  "${SCESS_SRC_DIR}/Quantum/CC/RCCSD_T.cpp"
   "${SCESS_SRC_DIR}/Quantum/CC/CC.h"
   "${SCESS_SRC_DIR}/Quantum/CI/CI.h"
   "${SCESS_SRC_DIR}/Quantum/DFT/DFT.cpp"
