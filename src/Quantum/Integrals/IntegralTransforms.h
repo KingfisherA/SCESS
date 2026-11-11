@@ -1,5 +1,6 @@
 #pragma once
 #include<Eigen/Core>
+#include<functional>
 #include<unsupported/Eigen/CXX11/Tensor>
 
 
@@ -34,6 +35,12 @@ namespace SCESS::Integrals::Transforms {
     //
     TEITensor TransformTEI(const TEITensor &tei, const Eigen::MatrixXd &C, bool convertChemToPhys = false);
     //
+    /**
+     * (pq|rs) = sum A(mu, p) B(nu, q) C(lam, r) D(sig, s) (mu nu|lam sig), chemists' notation throughout (or
+     * physicists' <pr|qs> for the result with convertChemToPhys). The index with the fewest transformed functions is
+     * transformed first, in batches of its functions, so that besides the input and the result only intermediates of
+     * about TRANSFORM_BATCH_ELEMENTS are held (rather than two tensors of the size of the input).
+     */
     TEITensor TransformTEI(
         const TEITensor &tei,
         const Eigen::MatrixXd &A,
@@ -41,6 +48,25 @@ namespace SCESS::Integrals::Transforms {
         const Eigen::MatrixXd &C,
         const Eigen::MatrixXd &D,
         bool convertChemToPhys = false);
+    //
+    //Target size, in elements, of the intermediates of a batched transformation (256 MiB)
+    constexpr Eigen::Index TRANSFORM_BATCH_ELEMENTS = Eigen::Index(32) << 20;
+    //
+    /**
+     * The transformation of TransformTEI in batches of the functions of one transformed index, without forming the
+     * whole result: onBatch(first, block) is called (in order, from the calling thread) with block(p, q, r, s) =
+     * (pq|rs) in chemists' notation, where the index batchIndex runs over the transformed functions
+     * [first, first + block.dimension(batchIndex)).
+     * @param batchIndex The index (0 to 3) to batch over, or -1 for the one with the fewest transformed functions
+     * @return The index that was batched over
+     */
+    int TransformTEIBatches(const TEITensor &tei,
+                            const Eigen::MatrixXd &A,
+                            const Eigen::MatrixXd &B,
+                            const Eigen::MatrixXd &C,
+                            const Eigen::MatrixXd &D,
+                            int batchIndex,
+                            const std::function<void(Eigen::Index first, const TEITensor &block)> &onBatch);
     //
     /**
      * Coefficients of the canonical OBS + CABS molecular orbitals in the AO basis of the OBS + CABS functions:

@@ -8,6 +8,7 @@
 #include "Tensor/TensorEinsum.h"
 #include "Tensor/TensorOperations.h"
 #include "Dahlia/Tools/Threading.h"
+#include "Utilities/Profiler.h"
 
 //
 //
@@ -61,6 +62,43 @@ namespace SCESS::Integrals::F12 {
             throw std::invalid_argument("Unknown two-electron operator");
         }
         //
+        //Shell quartets whose Schwarz bound is below this are skipped, which leaves out integrals of at most this size
+        constexpr double SCHWARZ_THRESHOLD = 1e-14;
+        //
+        //Q(s1, s2) = sqrt(max |(ab|cd)|) over the functions of the quartet (s1 s2|s1 s2), so that
+        //|(ab|cd)| <= Q(s1, s2) Q(s3, s4) for every quartet (s1 s2|s3 s4) by the Cauchy-Schwarz inequality, which
+        //needs the operator to be a definite kernel (see IsDefinite).
+        MatrixXd SchwarzFactors(const std::vector<Shell> &shells, size_t nShells, std::vector<libint2::Engine> &engines) {
+            MatrixXd Q = MatrixXd::Zero((Index) nShells, (Index) nShells);
+            ParallelForDynamic(nShells, [&](size_t s1, int thread) {
+                libint2::Engine &engine = engines[thread];
+                for (size_t s2 = 0; s2 <= s1; s2++) {
+                    engine.compute(shells[s1], shells[s2], shells[s1], shells[s2]);
+                    const double *ints = engine.results()[0];
+                    double largest = 0.0;
+                    if (ints != nullptr) {
+                        const size_t n = shells[s1].size() * shells[s2].size();
+                        for (size_t f = 0; f < n * n; f++)
+                            largest = std::max(largest, std::abs(ints[f]));
+                    }
+                    Q((Index) s1, (Index) s2) = Q((Index) s2, (Index) s1) = std::sqrt(largest);
+                }
+            });
+            return Q;
+        }
+        //
+        //Whether the operator is a positive (or negative) definite kernel, so that its integrals can be Schwarz
+        //screened. 1/r12 is; so are f12, f12^2 and f12/r12, as every Gaussian of the fit of the Slater geminal has a
+        //coefficient of the same sign (CalculateSlaterContraction) and a Gaussian (times 1/r12) has a positive Fourier
+        //transform. |del f12|^2, a sum of r12^2 exp(-a r12^2) terms, is not.
+        bool IsDefinite(Operator2e op) {
+            return op != Operator2e::DelF12Squared;
+        }
+        //
+        const char *ProfileName(Operator2e op, const char *coulomb, const char *other) {
+            return op == Operator2e::Coulomb ? coulomb : other;
+        }
+        //
         //One engine per thread: libint2 engines are not thread-safe
         std::vector<libint2::Engine> MakeEngines(const std::vector<Shell> &shells, Operator2e op, double gamma) {
             std::vector<libint2::Engine> engines;
@@ -74,6 +112,7 @@ namespace SCESS::Integrals::F12 {
     //
     TEITensor AOTwoElectronTensor(const std::vector<Shell> &shells, size_t nShells, Operator2e op, double gamma,
                                   const DH::Thread *thread) {
+        SCESS_PROFILE_SCOPE(ProfileName(op, "Integrals/AO ERIs", "Integrals/AO F12 integrals"));
         Index nbf = 0;
         const std::vector<Index> first = FirstFunctions(shells, nShells, &nbf);
 
@@ -82,6 +121,8 @@ namespace SCESS::Integrals::F12 {
         tei.setZero();
 
         std::vector<libint2::Engine> engines = MakeEngines(shells, op, gamma);
+        const bool screen = IsDefinite(op);
+        const MatrixXd Q = screen ? SchwarzFactors(shells, nShells, engines) : MatrixXd();
 
         //Unique shell quartets s1 >= s2, s1 >= s3 >= s4 and (s1 s2) >= (s3 s4). Every quartet is written by the item
         //of its largest shell alone, so the threads never write to the same elements. The largest (most expensive)
@@ -101,6 +142,8 @@ namespace SCESS::Integrals::F12 {
                     const size_t s4Max = s3 == s1 ? s2 : s3;
                     for (size_t s4 = 0; s4 <= s4Max; s4++) {
                         const Index n4 = (Index) shells[s4].size(), bf4 = first[s4];
+                        if (screen && Q((Index) s1, (Index) s2) * Q((Index) s3, (Index) s4) < SCHWARZ_THRESHOLD)
+                            continue;
 
                         engine.compute(shells[s1], shells[s2], shells[s3], shells[s4]);
                         const double *ints = results[0];
@@ -140,6 +183,7 @@ namespace SCESS::Integrals::F12 {
                                        const MatrixXd &C1, AOSpace space2,
                                        const MatrixXd &C3, AOSpace space4,
                                        double gamma) {
+        SCESS_PROFILE_SCOPE(ProfileName(op, "Integrals/Half transformed ERIs", "Integrals/Half transformed F12 integrals"));
         const std::vector<Shell> &shells = basisSet.GetShells();
         const size_t nShells = shells.size();
         Index N = 0;
@@ -183,6 +227,8 @@ namespace SCESS::Integrals::F12 {
 
         std::vector<libint2::Engine> engines = MakeEngines(shells, op, gamma);
         std::vector<std::vector<double> > buffers(NumComputeThreads());
+        const bool screen = IsDefinite(op);
+        const MatrixXd Q = screen ? SchwarzFactors(shells, nShells, engines) : MatrixXd();
 
         //Each item owns the block of H with nu in shell s2 and sig in shell s4, so the threads never write to the same
         //elements
@@ -199,6 +245,8 @@ namespace SCESS::Integrals::F12 {
                 const Index n1 = (Index) shells[s1].size(), bf1 = first[s1];
                 const Index n3 = (Index) shells[s3].size(), bf3 = first[s3];
                 const double weight = symmetric && s1 == s3 ? 0.5 : 1.0;
+                if (screen && Q((Index) s1, (Index) s2) * Q((Index) s3, (Index) s4) < SCHWARZ_THRESHOLD)
+                    continue;
 
                 engine.compute(shells[s1], shells[s2], shells[s3], shells[s4]);
                 const double *ints = results[0];
@@ -250,6 +298,7 @@ namespace SCESS::Integrals::F12 {
     }
     //
     TEITensor FinishTransform(const TEITensor &halfTransformed, const MatrixXd &C2, const MatrixXd &C4) {
+        SCESS_PROFILE_SCOPE("Integrals/Finish half transform");
         enum { p, nu, q, r, sig, s };
         //p nu r sig, sig s -> p nu r s
         const TEITensor quarter = Evaluate(Einsum<Indices<p, nu, r, sig>, Indices<sig, s>, Indices<p, nu, r, s> >(
@@ -260,6 +309,7 @@ namespace SCESS::Integrals::F12 {
     }
     //
     MatrixXd CoulombMatrix(const F12BasisSet &basisSet, const MatrixXd &D_OBS) {
+        SCESS_PROFILE_SCOPE("Integrals/OBS + CABS Coulomb matrix");
         const std::vector<Shell> &shells = basisSet.GetShells();
         const size_t nShells = shells.size(), nOBSShells = basisSet.GetNoHFShells();
         Index N = 0;
@@ -267,6 +317,7 @@ namespace SCESS::Integrals::F12 {
 
         MatrixXd J = MatrixXd::Zero(N, N);
         std::vector<libint2::Engine> engines = MakeEngines(shells, Operator2e::Coulomb, 1.0);
+        const MatrixXd Q = SchwarzFactors(shells, nShells, engines);
 
         //Each item (s1 >= s2) owns the J blocks (s1, s2) and (s2, s1)
         std::vector<std::pair<size_t, size_t> > pairs12;
@@ -288,6 +339,8 @@ namespace SCESS::Integrals::F12 {
                     const Index n3 = (Index) shells[s3].size(), bf3 = first[s3];
                     const Index n4 = (Index) shells[s4].size(), bf4 = first[s4];
                     const double factor = s3 == s4 ? 1.0 : 2.0;
+                    if (Q((Index) s1, (Index) s2) * Q((Index) s3, (Index) s4) < SCHWARZ_THRESHOLD)
+                        continue;
 
                     engine.compute(shells[s1], shells[s2], shells[s3], shells[s4]);
                     const double *ints = results[0];
