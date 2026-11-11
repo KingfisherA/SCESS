@@ -11,6 +11,7 @@
 #include "Tensor/TensorEinsum.h"
 #include "Tensor/TensorOperations.h"
 #include "Tensor/TensorSlice.h"
+#include "Utilities/Profiler.h"
 
 //
 //
@@ -76,6 +77,8 @@ namespace SCESS::F12 {
         if (thread && thread->ShouldStop())
             return result;
 
+        Profile::Sections sections;
+        sections.Next("CCSD-F12b/Geminal coupling");
         //-- Coupling of the conventional doubles to the geminals --
         //V_ab^kl = <ab| r12^-1 f12 |kl> - sum_rs <ab| r12^-1 |rs><rs| f12 |kl>. As in CCSD-F12x the projector has
         //no CABS summations here, unlike the V_ij^kl intermediate of the geminal energy. It is formed indexed
@@ -94,6 +97,7 @@ namespace SCESS::F12 {
         if (thread && thread->ShouldStop())
             return result;
 
+        sections.Stop();
         //-- Closed-shell CCSD in the OBS, solved with the geminal couplings --
         const CC::RCCSD_Wfn ccsd = CC::SolveRCCSD_DIIS(ints.eriOBS, calc.hfWfn.Ep_Alpha.head(nOBS), nOcc,
                                                        &coupling, thread, console);

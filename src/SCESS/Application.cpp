@@ -14,6 +14,7 @@
 #include <boost/algorithm/string/trim.hpp>
 
 #include "Resources/AssetFolder.h"
+#include "Utilities/Profiler.h"
 //
 
 //
@@ -46,6 +47,14 @@ int main(int argc, char *argv[]) {
     boost::algorithm::trim(arg);
   }
 
+  // --profile may appear anywhere and takes no value
+  if (std::erase(args, "--profile") > 0)
+    Profile::SetEnabled(true);
+  if (args.empty()) {
+    PrintHelpDialog();
+    return 0;
+  }
+
   if (args[0] == "test") {
     if (!Res::AssetsFolder::Get().Init()) {
       fmt::print(fg(fmt::color::crimson),
@@ -55,6 +64,8 @@ int main(int argc, char *argv[]) {
     Integrals::LibInt::InitLibInt();
     const int failures = Tests::RunRegressionTests();
     Integrals::LibInt::CloseLibInt();
+    if (Profile::IsEnabled())
+      fmt::print("\n{}", Profile::Report());
     return failures == 0 ? 0 : 1;
   }
 
@@ -274,6 +285,9 @@ int main(int argc, char *argv[]) {
 
   Integrals::LibInt::CloseLibInt();
 
+  if (Profile::IsEnabled())
+    fmt::print("\n{}", Profile::Report());
+
   return 0;
 }
 //
@@ -369,6 +383,8 @@ void PrintHelpDialog() {
              "F12 theory. Can be set to any of the available basis sets\n"
              "    Basis set names are case-insensitive and 6-31G* style names "
              "are accepted\n"
+             "    --profile = Prints the wall time of each stage of the "
+             "calculation and the peak memory at the end\n"
              "\n");
 }
 //

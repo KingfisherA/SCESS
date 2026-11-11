@@ -50,6 +50,8 @@ add_library(QuantumSCESS SHARED
   "${SCESS_SRC_DIR}/Quantum/QMC/QMC.h"
   "${SCESS_SRC_DIR}/Quantum/F12/F12SinglesCorrection.cpp"
   "${SCESS_SRC_DIR}/Tensor/TensorOperations.h"
+  "${SCESS_SRC_DIR}/Utilities/Profiler.cpp"
+  "${SCESS_SRC_DIR}/Utilities/Profiler.h"
   "${SCESS_SRC_DIR}/Tensor/TensorEinsum.h"
   "${SCESS_SRC_DIR}/Tensor/TensorParallel.h"
   "${SCESS_SRC_DIR}/Tensor/TensorSlice.h"

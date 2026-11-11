@@ -6,6 +6,7 @@
 #include "Quantum/HF/HF.h"
 #include "Quantum/Integrals/Integrals.h"
 #include "Quantum/Integrals/IntegralsF12.h"
+#include "Utilities/Profiler.h"
 
 //
 //
@@ -16,6 +17,7 @@ using namespace Eigen;
 MP2F12Result MP2_F12_Optimise(const HF_Wfn &refWfn, const F12MOIntegrals &ints,
                               F12Idxs f12Idxs, Tensor2 *F_out, TEITensor *V_out,
                               TEITensor *X_out, TEITensor *B_out) {
+  SCESS_PROFILE_SCOPE("F12/MP2-F12 optimised amplitudes");
   // * We assume that the reference wavefunction is actually a closed shell RHF
   // * The integrals have been canonicalised and transformed into the CABS/OBS
   //   MO basis set and are in physicists' notation

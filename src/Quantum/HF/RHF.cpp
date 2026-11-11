@@ -12,6 +12,7 @@
 #include "Quantum/Molecule.h"
 #include "Quantum/Integrals/IntegralTransforms.h"
 #include "Dahlia/Tools/Threading.h"
+#include "Utilities/Profiler.h"
 
 
 //
@@ -132,6 +133,7 @@ namespace SCESS::HF {
         //DIIS is turned on at the fourth iteration, discarding the first two (poorest) Fock matrices
         FockDIIS diis(6);
 
+        SCESS_PROFILE_SCOPE("RHF/SCF iterations");
         Index scfIter = 1;
         for (; scfIter < scfMaxIterations + 1; scfIter++) {
             if (thread)

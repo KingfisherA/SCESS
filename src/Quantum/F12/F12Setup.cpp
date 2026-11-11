@@ -11,6 +11,7 @@
 #include "Tensor/TensorEinsum.h"
 #include "Tensor/TensorOperations.h"
 #include "Tensor/TensorSlice.h"
+#include "Utilities/Profiler.h"
 
 //
 //
@@ -56,6 +57,8 @@ namespace SCESS::F12 {
                     << "  CABS = " << cabsName << " (" << nCABS << " functions)\n"
                     << "Evaluating overlap, kinetic, nuclear & OBS eri integrals...\n";
 
+        Profile::Sections sections;
+        sections.Next("F12 setup/OBS integrals");
         //-- AO integrals for the reference --
         const MatrixXd S = Integrals::F12::CalculateOverlapMatrix(basis);
         const MatrixXd T = Integrals::F12::CalculateKineticMatrix(basis);
@@ -73,6 +76,7 @@ namespace SCESS::F12 {
             *console << "Obtaining the closed-shell reference in the OBS...\n";
         //Convergence on the change in the density matrix. Machine precision is not reachable for larger basis
         //sets, and 1e-10 leaves errors in the orbitals far below those of the F12 approximations
+        sections.Next("F12 setup/Reference SCF");
         constexpr double SCF_CONVERGENCE = 1e-10;
         const uint32_t electronPairs = mol.GetNoElectrons() / 2;
         calc.hfWfn = HF::UHF(obsInts,
@@ -94,6 +98,7 @@ namespace SCESS::F12 {
         MatrixXd C_occ = MatrixXd::Zero(N, nOcc);
         C_occ.topRows(nOBS) = calc.hfWfn.C_Alpha.leftCols(nOcc);
 
+        sections.Next("F12 setup/OBS + CABS Fock matrix");
         //-- Fock matrix over the OBS + CABS functions --
         if (console)
             *console << "Building the Fock matrix over the OBS + CABS...\n";
@@ -122,6 +127,7 @@ namespace SCESS::F12 {
         ints.F = Q.transpose() * F_AO * Q;
         ints.K = Q.transpose() * K_AO * Q;
 
+        sections.Next("F12 setup/Occupied pair integrals");
         //-- Integrals with an occupied pair, <ij|pq> --
         if (console)
             *console << "Evaluating the eri, f12, f12^2, f12/r12 & |del f12|^2 integrals with an occupied pair...\n";
@@ -145,6 +151,7 @@ namespace SCESS::F12 {
         if (ShouldStop())
             return calc;
 
+        sections.Next("F12 setup/OBS MO integrals");
         //-- OBS-only ERIs --
         ints.eriOBS = Integrals::Transforms::TransformTEI(obsInts.eri, calc.hfWfn.C_Alpha, true);
         obsInts.eri = TEITensor();
@@ -162,6 +169,7 @@ namespace SCESS::F12 {
                 C_OBS, C_OBS));
         }
 
+        sections.Stop();
         //Corrects the basis set error of the reference energy by singly exciting into the CABS virtuals
         calc.E_CABSSingles = EvaluateCABSSinglesCorrection(MatrixToTensor(ints.F), calc.idxs);
         if (console)

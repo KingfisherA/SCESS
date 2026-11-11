@@ -10,6 +10,7 @@
 #include "Tensor/TensorEinsum.h"
 #include "Tensor/TensorOperations.h"
 #include "Tensor/TensorSlice.h"
+#include "Utilities/Profiler.h"
 
 //
 //
@@ -73,6 +74,7 @@ void EvaluateAdditionalMP2Intermediates(const F12MOIntegrals &ints,
                                         F12Idxs f12Idxs,
                                         TEITensor *V_pqxy_out,
                                         TEITensor *h_pqxy_out) {
+  SCESS_PROFILE_SCOPE("F12/CCSD-QMC geminal intermediates");
   if (ints.eri_oxpq.size() == 0)
     throw std::invalid_argument(
         "EvaluateAdditionalMP2Intermediates needs the <mx|pq> integrals "
@@ -153,6 +155,7 @@ void EvaluateAdditionalMP2Intermediates(const F12MOIntegrals &ints,
 //
 MP2F12Intermediates EvaluateMP2F12Intermediates(const F12MOIntegrals &ints,
                                                 F12Idxs f12Idxs) {
+  SCESS_PROFILE_SCOPE("F12/MP2-F12 intermediates");
   TensorSliceIndices idxs = {// All Occupied orbital indices
                              {I, {0, f12Idxs.nOcc}},
                              {J, {0, f12Idxs.nOcc}},

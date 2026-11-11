@@ -10,6 +10,7 @@
 #include "Quantum/Basis/BasisSet.h"
 #include "Quantum/Molecule.h"
 #include "Utilities/Utilities.h"
+#include "Utilities/Profiler.h"
 #include "Quantum/Integrals/IntegralTransforms.h"
 
 //
@@ -135,6 +136,7 @@ namespace SCESS::HF {
 
         FockDIIS diis(8);
 
+        SCESS_PROFILE_SCOPE("UHF/SCF iterations");
         while (delta > convergeLimit && scfCount < scfMaxIterations) {
             if (thread)
                 if (thread->ShouldStop())
