@@ -6,6 +6,7 @@
 #include "Quantum/HF/HF.h"
 #include "Quantum/Integrals/IntegralTransforms.h"
 #include "Tensor/TensorParallel.h"
+#include "Utilities/Profiler.h"
 
 //Closed-shell perturbative triples correction, as in PySCF's ccsd_t_slow for RHF references. For each unique triple
 //of virtual orbitals a >= b >= c the connected (W) and disconnected (V) triples are built for every i, j, k in o^3
@@ -14,18 +15,20 @@ namespace SCESS::CC {
     using namespace Eigen;
     //
     //
-    double RCCSD_TriplesCorrection(const TEITensor &eri,
+    double RCCSD_TriplesCorrection(const RCCSD_Integrals &ints,
                                    const VectorXd &orbitalEnergies,
-                                   const Index nOcc,
                                    const T1Tensor &t1,
                                    const T2Tensor &t2,
                                    const DH::Thread *thread) {
-        const Index o = nOcc;
-        const Index v = eri.dimension(0) - nOcc;
+        const Index o = ints.nOcc;
+        const Index v = ints.nVirt;
         const Index o2 = o * o, o3 = o * o * o;
+        Profile::Sections sections;
+        sections.Next("(T)/Reorder integrals and amplitudes");
 
         //Integrals and amplitudes laid out so that the contractions of each triple are matrix products over
-        //contiguous blocks. eri is <pq|rs> = (pr|qs).
+        //contiguous blocks, from the chemists' notation blocks ovvv(i, a, b, f) = (ia|bf), ovoo(i, a, m, j) = (ia|mj)
+        //and ovov(i, a, j, b) = (ia|jb).
         //P(i, f, a, b) = (ia|bf), an o x v matrix for each a, b
         Tensor<double, 4> P(o, v, v, v);
         //R(i, j, m, a) = (ia|mj), an o^2 x o matrix for each a
@@ -38,17 +41,17 @@ namespace SCESS::CC {
             for (Index a = 0; a < v; a++)
                 for (Index f = 0; f < v; f++)
                     for (Index i = 0; i < o; i++)
-                        P(i, f, a, b) = eri(i, o + b, o + a, o + f);
+                        P(i, f, a, b) = ints.ovvv(i, a, b, f);
         for (Index a = 0; a < v; a++)
             for (Index m = 0; m < o; m++)
                 for (Index j = 0; j < o; j++)
                     for (Index i = 0; i < o; i++)
-                        R(i, j, m, a) = eri(i, m, o + a, j);
+                        R(i, j, m, a) = ints.ovoo(i, a, m, j);
         for (Index b = 0; b < v; b++)
             for (Index a = 0; a < v; a++)
                 for (Index j = 0; j < o; j++)
                     for (Index i = 0; i < o; i++)
-                        S(i, j, a, b) = eri(i, j, o + a, o + b);
+                        S(i, j, a, b) = ints.ovov(i, a, j, b);
         for (Index c = 0; c < v; c++)
             for (Index k = 0; k < o; k++)
                 for (Index j = 0; j < o; j++)
@@ -105,6 +108,7 @@ namespace SCESS::CC {
                         out[idx(i, j, k)] += scratch[idx(k, j, i)];
         };
 
+        sections.Next("(T)/Triples");
         //The unique virtual triples a >= b >= c (every triple costs the same)
         std::vector<std::array<Index, 3> > triples;
         triples.reserve(v * (v + 1) * (v + 2) / 6);
@@ -170,12 +174,12 @@ namespace SCESS::CC {
     RCCSD_Wfn RCCSD_T(const HFWfn &rhfWfn, const Integrals::MolInts &mints,
                       const DH::Thread *thread, std::stringstream *console) {
         const Index nOcc = std::distance(rhfWfn.Occ_Alpha.begin(), std::ranges::find(rhfWfn.Occ_Alpha, 0));
-        const TEITensor eri = Integrals::Transforms::TransformTEI(mints.eri, rhfWfn.C_Alpha, true);
+        const RCCSD_Integrals ints = MakeRCCSDIntegrals(mints.eri, rhfWfn.C_Alpha, nOcc);
 
         if (console)
             *console << "--- Closed-shell CCSD with perturbative triples (CCSD(T)) ---\n";
 
-        RCCSD_Wfn wfn = SolveRCCSD_DIIS(eri, rhfWfn.Ep_Alpha, nOcc, nullptr, thread, console);
+        RCCSD_Wfn wfn = SolveRCCSD_DIIS(ints, rhfWfn.Ep_Alpha, nullptr, thread, console);
         if (!wfn.converged || (thread && thread->ShouldStop())) {
             if (console)
                 *console << "Cannot calculate the triples correction as the CCSD amplitudes did not converge.\n";
@@ -184,7 +188,7 @@ namespace SCESS::CC {
 
         if (console)
             *console << "Calculating the triples correction to the energy...\n";
-        wfn.E_T = RCCSD_TriplesCorrection(eri, rhfWfn.Ep_Alpha, nOcc, wfn.t1, wfn.t2, thread);
+        wfn.E_T = RCCSD_TriplesCorrection(ints, rhfWfn.Ep_Alpha, wfn.t1, wfn.t2, thread);
 
         if (console)
             *console << std::setprecision(12)

@@ -9,6 +9,7 @@
 #include "Quantum/Integrals/IntegralTransforms.h"
 #include "Tensor/TensorEinsum.h"
 #include "Tensor/TensorSlice.h"
+#include "Utilities/Profiler.h"
 
 //Closed-shell CCSD in spatial orbitals. The amplitude equations are those of Hirata et al., J. Chem. Phys. 120, 2581
 //(2004), Eqs. (35)-(45), in the form of PySCF's rccsd.update_amps and rintermediates (from which the einsum strings in
@@ -28,47 +29,114 @@ namespace SCESS::CC {
             A, B, C, D
         };
 
-        //The integral blocks in chemists' notation, named as in PySCF, e.g. ovov(k, c, l, d) = (kc|ld)
-        struct RCCSDIntegrals {
-            Tensor4 ovov, oovv, ovvo, ovvv, ovoo;
-            //<kl|ij> = (ki|lj), indexed (k, l, i, j)
-            Tensor4 oooo_phys;
-            //<ab|cd> = (ac|bd), indexed (a, b, c, d)
-            Tensor4 vvvv_phys;
-            //<ij|ab>, indexed (i, j, a, b)
-            Tensor4 oovv_phys;
-            //2 <ij|ab> - <ij|ba>
-            Tensor4 L_oovv_phys;
-            //2 (kc|ld) - (kd|lc)
-            Tensor4 L_ovov;
-        };
+        //Index of the pair a >= b (plus) or a > b (minus)
+        Index PairPlus(Index a, Index b) { return a * (a + 1) / 2 + b; }
+        Index PairMinus(Index a, Index b) { return a * (a - 1) / 2 + b; }
 
-        //Slices the blocks out of the physicists' notation integrals <pq|rs> = (pr|qs)
-        RCCSDIntegrals MakeIntegralBlocks(const TEITensor &eri, Index nOcc, Index nVirt) {
+        //The blocks with an occupied index from X(i, q, r, s) = (iq|rs), chemists' notation over the occupied i and
+        //every orbital q, r, s
+        void SetOccupiedBlocks(RCCSD_Integrals &ints, const TEITensor &X) {
+            const Index nOcc = ints.nOcc, nVirt = ints.nVirt;
             const TensorSliceIndices idxs = {
                 {I, {0, nOcc}}, {J, {0, nOcc}}, {K, {0, nOcc}}, {L, {0, nOcc}},
                 {A, {nOcc, nVirt}}, {B, {nOcc, nVirt}}, {C, {nOcc, nVirt}}, {D, {nOcc, nVirt}}
             };
 
-            RCCSDIntegrals ints;
-            //(kc|ld) = <kl|cd>
-            ints.ovov = Einsum<Indices<K, L, C, D>, Indices<K, C, L, D> >(Slice<Indices<K, L, C, D> >(idxs, eri));
-            //(ki|ac) = <ka|ic>
-            ints.oovv = Einsum<Indices<K, A, I, C>, Indices<K, I, A, C> >(Slice<Indices<K, A, I, C> >(idxs, eri));
-            //(kc|ai) = <ka|ci>
-            ints.ovvo = Einsum<Indices<K, A, C, I>, Indices<K, C, A, I> >(Slice<Indices<K, A, C, I> >(idxs, eri));
-            //(kd|ac) = <ka|dc>
-            ints.ovvv = Einsum<Indices<K, A, D, C>, Indices<K, D, A, C> >(Slice<Indices<K, A, D, C> >(idxs, eri));
-            //(lc|ki) = <lk|ci>
-            ints.ovoo = Einsum<Indices<L, K, C, I>, Indices<L, C, K, I> >(Slice<Indices<L, K, C, I> >(idxs, eri));
-            ints.oooo_phys = Slice<Indices<K, L, I, J> >(idxs, eri);
-            ints.vvvv_phys = Slice<Indices<A, B, C, D> >(idxs, eri);
-            ints.oovv_phys = Slice<Indices<I, J, A, B> >(idxs, eri);
+            ints.ovov = Evaluate(Slice<Indices<K, C, L, D> >(idxs, X));
+            ints.oovv = Evaluate(Slice<Indices<K, I, A, C> >(idxs, X));
+            ints.ovvo = Evaluate(Slice<Indices<K, C, A, I> >(idxs, X));
+            ints.ovvv = Evaluate(Slice<Indices<K, D, A, C> >(idxs, X));
+            ints.ovoo = Evaluate(Slice<Indices<L, C, K, I> >(idxs, X));
+            //<kl|ij> = (ki|lj)
+            ints.oooo_phys = Evaluate(Einsum<Indices<K, I, L, J>, Indices<K, L, I, J> >(
+                Slice<Indices<K, I, L, J> >(idxs, X)));
+            //<ij|ab> = (ia|jb)
+            ints.oovv_phys = Evaluate(Einsum<Indices<I, A, J, B>, Indices<I, J, A, B> >(
+                Slice<Indices<I, A, J, B> >(idxs, X)));
 
             ints.L_oovv_phys = 2.0 * ints.oovv_phys -
                                Einsum<Indices<I, J, B, A>, Indices<I, J, A, B> >(ints.oovv_phys);
             ints.L_ovov = 2.0 * ints.ovov - Einsum<Indices<K, D, L, C>, Indices<K, C, L, D> >(ints.ovov);
-            return ints;
+        }
+
+        //Fills the columns cd (c >= d) of vvvvPlus and vvvvMinus for the d in [firstD, firstD + nD), with
+        //integral(a, b, c, d) = <ab|cd> over the virtual orbitals. integral is only called with d in the batch:
+        //<ab|dc> is taken as <ba|cd>.
+        template<class Integral>
+        void FillPackedVVVV(RCCSD_Integrals &ints, Index firstD, Index nD, const Integral &integral) {
+            const Index v = ints.nVirt;
+            //Every c >= d for each d of the batch
+            std::vector<std::pair<Index, Index> > columns;
+            for (Index d = firstD; d < firstD + nD; d++)
+                for (Index c = d; c < v; c++)
+                    columns.emplace_back(c, d);
+
+            ParallelForDynamic(columns.size(), [&](size_t item, int) {
+                const auto [c, d] = columns[item];
+                double *plus = ints.vvvvPlus.col(PairPlus(c, d)).data();
+                for (Index a = 0; a < v; a++)
+                    for (Index b = 0; b <= a; b++)
+                        plus[PairPlus(a, b)] = integral(a, b, c, d) + integral(b, a, c, d);
+                if (c == d)
+                    return;
+                double *minus = ints.vvvvMinus.col(PairMinus(c, d)).data();
+                for (Index a = 1; a < v; a++)
+                    for (Index b = 0; b < a; b++)
+                        minus[PairMinus(a, b)] = integral(a, b, c, d) - integral(b, a, c, d);
+            });
+        }
+
+        void AllocatePackedVVVV(RCCSD_Integrals &ints) {
+            const Index v = ints.nVirt;
+            ints.vvvvPlus.resize(v * (v + 1) / 2, v * (v + 1) / 2);
+            ints.vvvvMinus.resize(v * (v - 1) / 2, v * (v - 1) / 2);
+        }
+
+        //sum_cd <ab|cd> tau_ij^cd for every i, j, a, b. With tau+-_ij^cd = (tau_ij^cd +- tau_ij^dc) / 2, the part from
+        //tau+ is symmetric under exchanging a with b and (as tau_ji^dc = tau_ij^cd) i with j, and the part from tau-
+        //antisymmetric under each, so they only need evaluating for i >= j, a >= b and i > j, a > b respectively.
+        Tensor4 ParticleLadder(const RCCSD_Integrals &ints, const Tensor4 &tau) {
+            const Index o = ints.nOcc, v = ints.nVirt;
+            const Index nPlus = v * (v + 1) / 2, nMinus = v * (v - 1) / 2;
+
+            //Rows i >= j (i > j) and columns c >= d (c > d). sum_cd <ab|cd> tau+_ij^cd = sum_{c >= d} vvvvPlus(ab, cd)
+            //tau+_ij^cd, halved on the diagonal c = d where both orders of the pair are the same element.
+            MatrixXd tauPlus(o * (o + 1) / 2, nPlus), tauMinus(o * (o - 1) / 2, nMinus);
+            ParallelForDynamic((size_t) v, [&](size_t item, int) {
+                const Index c = (Index) item;
+                for (Index d = 0; d <= c; d++)
+                    for (Index i = 0; i < o; i++)
+                        for (Index j = 0; j <= i; j++) {
+                            const double cd = tau(i, j, c, d), dc = tau(i, j, d, c);
+                            tauPlus(PairPlus(i, j), PairPlus(c, d)) = (c == d ? 0.25 : 0.5) * (cd + dc);
+                            if (c != d && i != j)
+                                tauMinus(PairMinus(i, j), PairMinus(c, d)) = 0.5 * (cd - dc);
+                        }
+            });
+
+            Profile::Sections sections;
+            sections.Next("RCCSD/    packed ladder products");
+            const MatrixXd ladderPlus = tauPlus * ints.vvvvPlus.transpose();
+            const MatrixXd ladderMinus = tauMinus * ints.vvvvMinus.transpose();
+            sections.Stop();
+
+            Tensor4 ladder(o, o, v, v);
+            ParallelForDynamic((size_t) v, [&](size_t item, int) {
+                const Index b = (Index) item;
+                for (Index a = 0; a < v; a++)
+                    for (Index j = 0; j < o; j++)
+                        for (Index i = 0; i < o; i++) {
+                            double value = ladderPlus(PairPlus(std::max(i, j), std::min(i, j)),
+                                                      PairPlus(std::max(a, b), std::min(a, b)));
+                            if (i != j && a != b) {
+                                const double sign = (i > j) == (a > b) ? 1.0 : -1.0;
+                                value += sign * ladderMinus(PairMinus(std::max(i, j), std::min(i, j)),
+                                                            PairMinus(std::max(a, b), std::min(a, b)));
+                            }
+                            ladder(i, j, a, b) = value;
+                        }
+            });
+            return ladder;
         }
 
         //X_ij^ab + X_ji^ba
@@ -82,7 +150,7 @@ namespace SCESS::CC {
             return t2 + Einsum<Indices<I, A>, Indices<J, B>, Indices<I, J, A, B> >(t1, t1);
         }
 
-        double CorrelationEnergy(const RCCSDIntegrals &ints, const Tensor2 &t1, const Tensor4 &t2) {
+        double CorrelationEnergy(const RCCSD_Integrals &ints, const Tensor2 &t1, const Tensor4 &t2) {
             //f_ia = 0 so E = sum_ijab (2 <ij|ab> - <ij|ba>) tau_ij^ab
             const Tensor<double, 0> e = (ints.L_oovv_phys * MakeTau(t1, t2)).sum();
             return e(0);
@@ -98,14 +166,17 @@ namespace SCESS::CC {
         }
 
         //One Jacobi update of the amplitudes, t <- R(t) / D
-        void UpdateAmplitudes(const RCCSDIntegrals &ints,
+        void UpdateAmplitudes(const RCCSD_Integrals &ints,
                               const Tensor2 &eia,
                               const Tensor4 &eijab,
                               const Tensor4 *t2Driver,
                               Tensor2 &t1,
                               Tensor4 &t2) {
+            SCESS_PROFILE_SCOPE("RCCSD/Amplitude update");
             const Tensor4 tau = MakeTau(t1, t2);
 
+            Profile::Sections sections;
+            sections.Next("RCCSD/  F intermediates and T1 equation");
             //-- Foo, Fvv & Fov without the diagonal Fock matrix, which cancels against the denominators --
             //kcld,ilcd->ki (the t1 t1 part of tau gives the kcld,ic,ld->ki terms)
             const Tensor2 Foo = Einsum<Indices<K, C, L, D>, Indices<I, L, C, D>, Indices<K, I> >(ints.L_ovov, tau);
@@ -138,6 +209,7 @@ namespace SCESS::CC {
             t1new += Einsum<Indices<K, C, L, I>, Indices<K, L, A, C>, Indices<I, A> >(ints.ovoo, tau);
 
             //-- T2 equation --
+            sections.Next("RCCSD/  T2 t1 terms");
             Tensor4 t2new;
             {
                 //kibc,ka->abic with -t1, plus (ia|cb) indexed (a, b, i, c)
@@ -159,6 +231,7 @@ namespace SCESS::CC {
             if (t2Driver)
                 t2new += *t2Driver;
 
+            sections.Next("RCCSD/  L and W intermediates");
             //Loo = Foo + 2 lcki,lc->ki - kcli,lc->ki
             Tensor2 Loo = Foo;
             Loo += 2.0 * Einsum<Indices<L, C, K, I>, Indices<L, C>, Indices<K, I> >(ints.ovoo, t1);
@@ -173,11 +246,6 @@ namespace SCESS::CC {
             Woooo += Einsum<Indices<L, C, K, I>, Indices<J, C>, Indices<K, L, I, J> >(ints.ovoo, t1);
             Woooo += Einsum<Indices<K, C, L, J>, Indices<I, C>, Indices<K, L, I, J> >(ints.ovoo, t1);
             Parallel(Woooo) += Einsum<Indices<K, C, L, D>, Indices<I, J, C, D>, Indices<K, L, I, J> >(ints.ovov, tau);
-
-            //Wvvvv(a, b, c, d) = -kdac,kb->abcd - kcbd,ka->abcd + <ab|cd>
-            Tensor4 Wvvvv = ints.vvvv_phys;
-            Parallel(Wvvvv) -= Einsum<Indices<K, D, A, C>, Indices<K, B>, Indices<A, B, C, D> >(ints.ovvv, t1);
-            Parallel(Wvvvv) -= Einsum<Indices<K, C, B, D>, Indices<K, A>, Indices<A, B, C, D> >(ints.ovvv, t1);
 
             //Wvoov(a, k, i, c)
             Tensor4 Wvoov = Einsum<Indices<K, C, A, I>, Indices<A, K, I, C> >(ints.ovvo);
@@ -210,10 +278,23 @@ namespace SCESS::CC {
                 Wvovo -= Einsum<Indices<L, C, K, I>, Indices<L, A>, Indices<A, K, C, I> >(tmp, t1);
             }
 
+            sections.Next("RCCSD/  T2 hole-hole ladder");
             //klij,klab->ijab
             Parallel(t2new) += Einsum<Indices<K, L, I, J>, Indices<K, L, A, B>, Indices<I, J, A, B> >(Woooo, tau);
-            //abcd,ijcd->ijab: the particle-particle ladder, the most expensive term
-            Parallel(t2new) += Einsum<Indices<A, B, C, D>, Indices<I, J, C, D>, Indices<I, J, A, B> >(Wvvvv, tau);
+            sections.Next("RCCSD/  T2 particle-particle ladder");
+            //abcd,ijcd->ijab with Wvvvv(a, b, c, d) = <ab|cd> - kdac,kb->abcd - kcbd,ka->abcd: the particle-particle
+            //ladder, the most expensive term. The v^4 Wvvvv is never formed; its t1 terms are contracted with tau first.
+            t2new += ParticleLadder(ints, tau);
+            sections.Next("RCCSD/  T2 particle-particle ladder, t1 terms");
+            {
+                //kdac,ijcd->kaij then kaij,kb->ijab
+                const Tensor4 Y = Einsum<Indices<K, D, A, C>, Indices<I, J, C, D>, Indices<K, A, I, J> >(ints.ovvv, tau);
+                t2new -= Einsum<Indices<K, A, I, J>, Indices<K, B>, Indices<I, J, A, B> >(Y, t1);
+                //kcbd,ijcd->kbij then kbij,ka->ijab
+                const Tensor4 Z = Einsum<Indices<K, C, B, D>, Indices<I, J, C, D>, Indices<K, B, I, J> >(ints.ovvv, tau);
+                t2new -= Einsum<Indices<K, B, I, J>, Indices<K, A>, Indices<I, J, A, B> >(Z, t1);
+            }
+            sections.Next("RCCSD/  T2 Fock and ring terms");
             //ac,ijcb->ijab
             t2new += PlusTranspose(Evaluate(Einsum<Indices<A, C>, Indices<I, J, C, B>, Indices<I, J, A, B> >(Lvv, t2)));
             //ki,kjab->ijab
@@ -232,6 +313,7 @@ namespace SCESS::CC {
                 t2new -= PlusTranspose(tmp);
             }
 
+            sections.Next("RCCSD/  Denominators");
             t1 = t1new / eia;
             t2 = t2new / eijab;
         }
@@ -292,9 +374,57 @@ namespace SCESS::CC {
     }
     //
     //
+    RCCSD_Integrals MakeRCCSDIntegrals(const TEITensor &eri, const Index nOcc) {
+        SCESS_PROFILE_SCOPE("RCCSD/Integral blocks");
+        RCCSD_Integrals ints;
+        ints.nOcc = nOcc;
+        ints.nVirt = eri.dimension(0) - nOcc;
+
+        //(iq|rs) = <ir|qs>
+        const std::array<Index, 4> offsets = {0, 0, 0, 0};
+        const std::array<Index, 4> extents = {nOcc, eri.dimension(1), eri.dimension(2), eri.dimension(3)};
+        SetOccupiedBlocks(ints, Evaluate(eri.slice(offsets, extents).shuffle(std::array<Index, 4>{0, 2, 1, 3})));
+
+        AllocatePackedVVVV(ints);
+        FillPackedVVVV(ints, 0, ints.nVirt, [&eri, nOcc](Index a, Index b, Index c, Index d) {
+            return eri(nOcc + a, nOcc + b, nOcc + c, nOcc + d);
+        });
+        return ints;
+    }
+    //
+    RCCSD_Integrals MakeRCCSDIntegrals(const TEITensor &aoERI, const MatrixXd &C, const Index nOcc) {
+        SCESS_PROFILE_SCOPE("RCCSD/Integral blocks");
+        RCCSD_Integrals ints;
+        ints.nOcc = nOcc;
+        ints.nVirt = C.cols() - nOcc;
+        const MatrixXd C_occ = C.leftCols(nOcc), C_virt = C.rightCols(ints.nVirt);
+
+        //(iq|rs) for the occupied i, transforming the occupied index first so the intermediates are o N^3
+        SetOccupiedBlocks(ints, Integrals::Transforms::TransformTEI(aoERI, C_occ, C, C, C));
+
+        //(ac|bd) = <ab|cd> in batches of d, packed as each batch is made. <ab|dc> = (ad|bc) = (bc|ad) is in the
+        //same batch.
+        AllocatePackedVVVV(ints);
+        Integrals::Transforms::TransformTEIBatches(
+            aoERI, C_virt, C_virt, C_virt, C_virt, 3, [&ints](Index firstD, const TEITensor &block) {
+                FillPackedVVVV(ints, firstD, block.dimension(3), [&block, firstD](Index a, Index b, Index c, Index d) {
+                    return block(a, c, b, d - firstD);
+                });
+            });
+        return ints;
+    }
+    //
     RCCSD_Wfn SolveRCCSD_DIIS(const TEITensor &eri,
                               const VectorXd &orbitalEnergies,
                               const Index nOcc,
+                              const RCCSD_F12Coupling *f12,
+                              const DH::Thread *thread,
+                              std::stringstream *console) {
+        return SolveRCCSD_DIIS(MakeRCCSDIntegrals(eri, nOcc), orbitalEnergies, f12, thread, console);
+    }
+    //
+    RCCSD_Wfn SolveRCCSD_DIIS(const RCCSD_Integrals &ints,
+                              const VectorXd &orbitalEnergies,
                               const RCCSD_F12Coupling *f12,
                               const DH::Thread *thread,
                               std::stringstream *console) {
@@ -306,8 +436,8 @@ namespace SCESS::CC {
         constexpr size_t DIIS_START = 2;
         constexpr size_t MAX_DIIS_VECS = 8;
 
-        const Index nOrbs = eri.dimension(0);
-        const Index nVirt = nOrbs - nOcc;
+        const Index nOcc = ints.nOcc;
+        const Index nVirt = ints.nVirt;
 
         if (console)
             *console << std::setprecision(12)
@@ -315,7 +445,6 @@ namespace SCESS::CC {
                             ? "--- Closed-shell CCSD with F12 geminals (CCSD-F12b) with DIIS acceleration ---\n"
                             : "--- Closed-shell Coupled Cluster Singles & Doubles (CCSD) with DIIS acceleration ---\n");
 
-        const RCCSDIntegrals ints = MakeIntegralBlocks(eri, nOcc, nVirt);
         const Tensor4 *t2Driver = f12 ? &f12->residual : nullptr;
 
         //Denominators e_i - e_a and e_i + e_j - e_a - e_b
@@ -348,6 +477,7 @@ namespace SCESS::CC {
 
             const VectorXd previous = Flatten(t1, t2);
             UpdateAmplitudes(ints, eia, eijab, t2Driver, t1, t2);
+            SCESS_PROFILE_SCOPE("RCCSD/DIIS and energy");
             VectorXd updated = Flatten(t1, t2);
             const VectorXd change = updated - previous;
 
@@ -396,9 +526,8 @@ namespace SCESS::CC {
     RCCSD_Wfn RCCSD_DIIS(const HFWfn &rhfWfn, const Integrals::MolInts &mints,
                          const DH::Thread *thread, std::stringstream *console) {
         const Index nOcc = std::distance(rhfWfn.Occ_Alpha.begin(), std::ranges::find(rhfWfn.Occ_Alpha, 0));
-        const TEITensor eri = Integrals::Transforms::TransformTEI(mints.eri, rhfWfn.C_Alpha, true);
-
-        RCCSD_Wfn wfn = SolveRCCSD_DIIS(eri, rhfWfn.Ep_Alpha, nOcc, nullptr, thread, console);
+        RCCSD_Wfn wfn = SolveRCCSD_DIIS(MakeRCCSDIntegrals(mints.eri, rhfWfn.C_Alpha, nOcc), rhfWfn.Ep_Alpha,
+                                        nullptr, thread, console);
         if (console && wfn.converged)
             *console << "E(Total) = E(Hartree Fock) + E(CCSD) = " << rhfWfn.E_HF + wfn.E_CCSD << " hartrees\n\n\n";
         return wfn;

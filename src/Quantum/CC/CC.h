@@ -123,15 +123,54 @@ struct RCCSD_F12Coupling {
   Eigen::Tensor<double, 4> energy;
 };
 //
+// The molecular orbital integrals of the closed-shell CCSD and (T) equations.
+// Only the blocks with an occupied index are kept as four-index tensors (in
+// chemists' notation and named as in PySCF, e.g. ovov(k, c, l, d) = (kc|ld));
+// the all-virtual <ab|cd>, the largest, is packed by its pair symmetries into
+//   vvvvPlus(ab, cd)  = <ab|cd> + <ab|dc>  for a >= b, c >= d
+//   vvvvMinus(ab, cd) = <ab|cd> - <ab|dc>  for a > b, c > d
+// with the pair indices ab = a (a + 1) / 2 + b and a (a - 1) / 2 + b. These
+// take half the memory of <ab|cd> and the particle-particle ladder made from
+// them a quarter of the floating point operations.
+struct RCCSD_Integrals {
+  Eigen::Index nOcc = 0, nVirt = 0;
+  Eigen::Tensor<double, 4> ovov, oovv, ovvo, ovvv, ovoo;
+  // <kl|ij> indexed (k, l, i, j) and <ij|ab> indexed (i, j, a, b)
+  Eigen::Tensor<double, 4> oooo_phys, oovv_phys;
+  // 2 <ij|ab> - <ij|ba> and 2 (kc|ld) - (kd|lc)
+  Eigen::Tensor<double, 4> L_oovv_phys, L_ovov;
+  Eigen::MatrixXd vvvvPlus, vvvvMinus;
+};
+//
+// The integrals from <pq|rs> over the spatial molecular orbitals (physicists'
+// notation), ordered occupied then virtual
+RCCSD_Integrals MakeRCCSDIntegrals(const TEITensor &eri, Eigen::Index nOcc);
+//
+// The integrals straight from the AO integrals (mu nu|lam sig) and the MO
+// coefficients C (occupied orbitals first), without forming the MO integrals
+// over all orbitals: only the blocks with an occupied index and the packed
+// all-virtual integrals are held
+RCCSD_Integrals MakeRCCSDIntegrals(const TEITensor &aoERI,
+                                   const Eigen::MatrixXd &C,
+                                   Eigen::Index nOcc);
+//
 /**
  * Solves the closed-shell CCSD equations (Hirata et al., J. Chem. Phys. 120,
  * 2581 (2004), as in PySCF's rccsd) with DIIS acceleration in canonical
  * orbitals.
- * @param eri <pq|rs> over the spatial molecular orbitals (physicists' notation),
- *            ordered occupied then virtual
- * @param orbitalEnergies Canonical orbital energies of the same orbitals
- * @param nOcc Number of doubly occupied orbitals
+ * @param orbitalEnergies Canonical orbital energies of the orbitals of ints
  * @param f12 Optional coupling of the doubles to F12 geminals
+ */
+RCCSD_Wfn SolveRCCSD_DIIS(const RCCSD_Integrals &ints,
+                          const Eigen::VectorXd &orbitalEnergies,
+                          const RCCSD_F12Coupling *f12 = nullptr,
+                          const DH::Thread *thread = nullptr,
+                          std::stringstream *console = nullptr);
+//
+/**
+ * SolveRCCSD_DIIS from <pq|rs> over the spatial molecular orbitals
+ * (physicists' notation), ordered occupied then virtual
+ * @param nOcc Number of doubly occupied orbitals
  */
 RCCSD_Wfn SolveRCCSD_DIIS(const TEITensor &eri,
                           const Eigen::VectorXd &orbitalEnergies,
@@ -148,13 +187,12 @@ RCCSD_Wfn RCCSD_DIIS(const HFWfn &rhfWfn, const Integrals::MolInts &mints,
 /**
  * Closed-shell (T) correction (as in PySCF's ccsd_t_slow) from converged
  * closed-shell CCSD amplitudes, evaluated over the unique virtual triples
- * a >= b >= c on every hardware thread with o^3 work arrays.
- * @param eri <pq|rs> over the canonical spatial orbitals, occupied first
+ * a >= b >= c on every hardware thread with o^3 work arrays. Only the ovvv,
+ * ovoo and ovov blocks of ints are used.
  */
-double RCCSD_TriplesCorrection(const TEITensor &eri,
+double RCCSD_TriplesCorrection(const RCCSD_Integrals &ints,
                                const Eigen::VectorXd &orbitalEnergies,
-                               Eigen::Index nOcc, const T1Tensor &t1,
-                               const T2Tensor &t2,
+                               const T1Tensor &t1, const T2Tensor &t2,
                                const DH::Thread *thread = nullptr);
 //
 // Closed-shell CCSD(T) from a RHF determinant; E_T holds the triples
