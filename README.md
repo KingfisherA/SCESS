@@ -79,6 +79,10 @@ cmake --build build
 In VS Code, the CMake Tools extension uses the same `build` folder (see `.vscode/settings.json`).
 If Dahlia is somewhere other than `../Dahlia`, pass `-DSCESS_DAHLIA_DIR=/path/to/Dahlia`.
 
+Release builds of the quantum chemistry library are compiled for the build machine's CPU with link-time
+optimisation. For binaries that must run on other machines, configure with `-DSCESS_NATIVE_ARCH=OFF` (and
+`-DSCESS_LTO=OFF` to skip link-time optimisation).
+
 Each target is built into its own folder:
 
 | Output                              | Contents                                    |

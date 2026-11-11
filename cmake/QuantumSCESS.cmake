@@ -63,6 +63,7 @@ add_library(QuantumSCESS SHARED
   "${SCESS_SRC_DIR}/Quantum/CI/CI.cpp"
 )
 scess_target_defaults(QuantumSCESS)
+scess_target_optimisations(QuantumSCESS)
 
 target_include_directories(QuantumSCESS PUBLIC
   ${SCESS_SRC_DIR}
