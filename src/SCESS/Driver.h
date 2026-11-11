@@ -1,4 +1,6 @@
 #pragma once
+#include <cstdint>
+#include <optional>
 
 namespace SCESS {
     class Molecule;
@@ -27,7 +29,8 @@ namespace SCESS::Driver {
     //Full Configuration Interaction Driver
     void FCI(const char *basisSetName, const Molecule& mol, const char *moleculeName = nullptr);
     //Full Configuration Interaction Quantum Monte Carlo driver
-    void FCIQMC(const char *basisSetName, const Molecule& mol, const char *moleculeName = nullptr);
+    void FCIQMC(const char *basisSetName, const Molecule& mol, const char *moleculeName = nullptr,
+                std::optional<uint64_t> seed = std::nullopt);
 
 
     // -- Coupled Cluster Theories --
@@ -37,7 +40,8 @@ namespace SCESS::Driver {
     //Coupled cluster singles and doubles with perturbative triples driver
     void CCSD_T(const char *basisSetName, const Molecule& mol, const char *moleculeName = nullptr);
     //Coupled cluster quantum monte carlo driver
-    void CCQMC(const char *basisSetName, const Molecule& mol, const char *moleculeName = nullptr);
+    void CCQMC(const char *basisSetName, const Molecule& mol, const char *moleculeName = nullptr,
+               std::optional<uint64_t> seed = std::nullopt);
 
     // -- F12 theories --
 
@@ -64,7 +68,8 @@ namespace SCESS::Driver {
     void CCSD_QMC_MP2_F12(const char *obsName,
                        const char *cabsName,
                        const Molecule &mol,
-                       const char *moleculeName = nullptr);
+                       const char *moleculeName = nullptr,
+                       std::optional<uint64_t> seed = std::nullopt);
 
 
 }

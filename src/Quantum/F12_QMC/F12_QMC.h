@@ -53,8 +53,8 @@ namespace SCESS::F12_QMC {
                                         uint32_t nBetaOrbitals);
     //
     //
-    //ints must include F12MOIntegrals::eri_oxpq (PrepareF12Calculation with buildQMCIntegrals). seed defaults to the
-    //time.
+    //ints must include F12MOIntegrals::eri_oxpq (PrepareF12Calculation with buildQMCIntegrals). seed defaults to one
+    //from QMC::RandomSeed().
     double CCSD_QMC_MP2_F12(const HF::HF_Wfn &refWfn,
                             const F12::F12MOIntegrals &ints,
                             F12::F12Idxs f12Idxs,

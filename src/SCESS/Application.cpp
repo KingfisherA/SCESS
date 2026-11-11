@@ -119,7 +119,7 @@ int main(int argc, char *argv[]) {
       {"NH3", MoleculeEnum::NH3},
       {"H2O", MoleculeEnum::H2O},
   };
-  std::unordered_set<std::string> allowableAdditionalOps = {"CABS"};
+  std::unordered_set<std::string> allowableAdditionalOps = {"CABS", "seed"};
   std::unordered_map<std::string, std::string> options;
 
   fmt::print(fmt::emphasis::bold, "\n\n--- Selected Launch Options ---\n");
@@ -178,6 +178,16 @@ int main(int argc, char *argv[]) {
     for (auto &[k1, v1] : options) {
       fmt::print("    - {} = ", k1);
       fmt::print(fg(fmt::color::green), "{}\n", v1);
+    }
+  }
+
+  std::optional<uint64_t> seed;
+  if (options.contains("seed")) {
+    try {
+      seed = std::stoull(options.at("seed"));
+    } catch (const std::exception &) {
+      fmt::print(fg(fmt::color::crimson), "--seed needs a non-negative integer\n");
+      return 1;
     }
   }
 
@@ -260,10 +270,10 @@ int main(int argc, char *argv[]) {
     Driver::FCI(selectedBasisSet.c_str(), mol, moleculeName);
     break;
   case MethodEnum::FCIQMC:
-    Driver::FCIQMC(selectedBasisSet.c_str(), mol, moleculeName);
+    Driver::FCIQMC(selectedBasisSet.c_str(), mol, moleculeName, seed);
     break;
   case MethodEnum::CCQMC:
-    Driver::CCQMC(selectedBasisSet.c_str(), mol, moleculeName);
+    Driver::CCQMC(selectedBasisSet.c_str(), mol, moleculeName, seed);
     break;
   case MethodEnum::MP2_F12_Fixed:
     Driver::MP2_F12_Fixed(selectedBasisSet.c_str(), cabsBasisSet, mol,
@@ -279,7 +289,7 @@ int main(int argc, char *argv[]) {
     break;
   case MethodEnum::CCSD_QMC_MP2_F12:
     Driver::CCSD_QMC_MP2_F12(selectedBasisSet.c_str(), cabsBasisSet, mol,
-                             moleculeName);
+                             moleculeName, seed);
     break;
   }
 
@@ -383,6 +393,8 @@ void PrintHelpDialog() {
              "F12 theory. Can be set to any of the available basis sets\n"
              "    Basis set names are case-insensitive and 6-31G* style names "
              "are accepted\n"
+             "    --seed = Seeds the random numbers of a QMC method (the "
+             "result is then the same on any number of threads)\n"
              "    --profile = Prints the wall time of each stage of the "
              "calculation and the peak memory at the end\n"
              "\n");

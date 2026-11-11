@@ -4,9 +4,6 @@
 #include <fmt/format.h>
 //
 #include <boost/math/special_functions/sign.hpp>
-#include <boost/random/mersenne_twister.hpp>
-#include <boost/random/uniform_01.hpp>
-#include <boost/random/uniform_int.hpp>
 //
 #include "F12_QMC.h"
 #include "Quantum/F12/F12.h"
@@ -21,6 +18,8 @@
 #include <fmt/color.h>
 
 #include "Dahlia/Tools/Threading.h"
+#include "Tensor/TensorParallel.h"
+#include "Utilities/Profiler.h"
 //
 
 
@@ -30,7 +29,6 @@ namespace SCESS::F12_QMC {
     //
     //
     using namespace Eigen;
-    using namespace boost::random;
     //
     //
 #pragma region CCSD_QMC_MP2_F12 Utilities
@@ -113,6 +111,8 @@ namespace SCESS::F12_QMC {
                             F12::F12Idxs f12Idxs,
                             std::optional<uint64_t> seed) {
         using namespace QMC::CC;
+        using QMC::ATTEMPTS_PER_CHUNK;
+        using QMC::RNG;
 
         fmt::print("\n\n--- CCSD Quantum Monte Carlo MP2 F12; CCSD[MP2-F12] ---\n\n");
 
@@ -164,10 +164,7 @@ namespace SCESS::F12_QMC {
         uint32_t nSpatialOrbitals = refWfn.Occ_Alpha.size();
         uint32_t nSpinOrbs = nSpatialOrbitals * 2;
 
-        mt19937 randGenerator(seed ? (uint32_t) *seed : (uint32_t) time(nullptr));
-        //Draw every random number from the same engine so that no two streams are correlated
-        uniform_01<double> unitDist;
-        auto randomNumber = [&randGenerator, &unitDist]() { return unitDist(randGenerator); };
+        const uint64_t baseSeed = seed ? *seed : QMC::RandomSeed();
 
         //The reference determinant
         const SlaterDet D0 = SlaterDet::MakeReference(nOccupied, nOccupied);
@@ -200,7 +197,6 @@ namespace SCESS::F12_QMC {
         //their populations are never used.
         std::vector<int64_t> excitorWalkers(excitors.size(), 0);
         excitorWalkers[0] = INITIAL_REFERENCE_POPULATION;
-        std::vector<int64_t> excitorSpawn(excitors.size(), 0);
 
         //The cumulative 1/2^(s+1) probability distribution. Clusters larger than the truncation level + 2 cannot
         //couple to the excitor space through the Hamiltonian
@@ -224,29 +220,41 @@ namespace SCESS::F12_QMC {
         fmt::print("\n\n| Cycle No.      | E(Proj_CCSD)/Eh| E(Proj_F12)/Eh | E(Proj Tot)/Eh "
             "| E(S)/Eh        | n(Excips)      | n(Excips D0)   |\n");
 
-        for (size_t reportCycle = 0; reportCycle < NUM_REPORT_CYCLES; reportCycle++) {
-            for (size_t cycle = 0; cycle < NUM_CYCLES; cycle++) {
-                for (auto &val: excitorSpawn)
-                    val = 0;
+        //The attempts of a cycle are made in chunks of ATTEMPTS_PER_CHUNK on every hardware thread, each chunk with
+        //its own random number stream, list of spawned excips and projected energy sums. These are combined in chunk
+        //order once every attempt has been made, so for a given seed the result does not depend on the number of
+        //threads.
+        using ExcitorSpawn = QMC::Spawn<uint32_t>;
+        struct ChunkResult {
+            std::vector<ExcitorSpawn> spawns;
+            double EProj = 0.0, EProj_F12 = 0.0;
+        };
+        std::vector<ChunkResult> chunkResults;
+        uint64_t cycleIndex = 0;
+        SpinningTeam team;
 
-                nExcips = CountExcips(excitorWalkers);
+        Profile::Sections sections;
+        for (size_t reportCycle = 0; reportCycle < NUM_REPORT_CYCLES; reportCycle++) {
+            sections.Next("CCSD-QMC[MP2-F12]/Cycles");
+            for (size_t cycle = 0; cycle < NUM_CYCLES; cycle++, cycleIndex++) {
                 const double N0 = (double) excitorWalkers[0];
 
-                double EProjCluster = 0.0;
-                double EProjCluster_F12 = 0.0;
                 //Number of cluster selection attempts this cycle
                 int64_t Na = std::max<int64_t>(nExcips, 1);
                 if (Na > 100000)
                     Na = 5000;
 
-                //Reused by every attempt so that the selection does not allocate
-                std::vector<uint32_t> selectedExcitorIndices;
-                for (int64_t attempt = 0; attempt < Na; attempt++) {
+                //One cluster selection with its spawning and death, appending the changes to the populations and
+                //adding to the projected energies
+                auto Attempt = [&](RNG &rng, std::vector<uint32_t> &selectedExcitorIndices, ChunkResult &result) {
+                    std::vector<ExcitorSpawn> &spawns = result.spawns;
+                    double &EProjCluster = result.EProj;
+                    double &EProjCluster_F12 = result.EProj_F12;
                     // -- Cluster selection --
                     // A cluster of size s is chosen with probability pSize. A MEG excitor may only be selected in a
                     // cluster of size one; larger clusters are formed from distinct conventional excitors.
                     double pSize = 1.0;
-                    const uint32_t s = SampleClusterSize(randomNumber(), cumulativeClusterProb, pSize);
+                    const uint32_t s = SampleClusterSize(rng.Uniform(), cumulativeClusterProb, pSize);
 
                     //Probability of selecting given excitors
                     double pClust = 1.0;
@@ -254,17 +262,15 @@ namespace SCESS::F12_QMC {
                     if (s == 0) {
                         selectedExcitorIndices.push_back(0);
                     } else if (s == 1) {
-                        uniform_int_distribution<uint32_t> excitorIdxDist(1, excitors.size() - 1);
-                        selectedExcitorIndices.push_back(excitorIdxDist(randGenerator));
+                        selectedExcitorIndices.push_back(1 + rng.UniformInt((uint32_t) excitors.size() - 1));
                         pClust = 1.0 / (double) (excitors.size() - 1);
                     } else {
                         if (s > nConventional - 1)
-                            continue;
+                            return;
 
-                        uniform_int_distribution<uint32_t> excitorIdxDist(1, nConventional - 1);
                         bool repeated = false;
                         for (uint32_t k = 0; k < s && !repeated; k++) {
-                            const uint32_t newIdx = excitorIdxDist(randGenerator);
+                            const uint32_t newIdx = 1 + rng.UniformInt(nConventional - 1);
                             //Selecting the same excitor twice ends this attempt (rather than redrawing) so the
                             //probability of every valid cluster remains s! / n^s
                             repeated = std::ranges::find(selectedExcitorIndices, newIdx) !=
@@ -272,7 +278,7 @@ namespace SCESS::F12_QMC {
                             selectedExcitorIndices.push_back(newIdx);
                         }
                         if (repeated)
-                            continue;
+                            return;
 
                         pClust = Integrals::Utils::Factorial(s) *
                                  pow(1.0 / (double) (nConventional - 1), s);
@@ -294,8 +300,7 @@ namespace SCESS::F12_QMC {
 
                         //Spawn onto a uniformly chosen conventional (non-reference) excitor
                         const double pExcit = 1.0 / double(nConventional - 1);
-                        uniform_int_distribution<uint32_t> excitorIdxDist(1, nConventional - 1);
-                        const uint32_t DjIdx = excitorIdxDist(randGenerator);
+                        const uint32_t DjIdx = 1 + rng.UniformInt(nConventional - 1);
 
                         const double Hj_MEG = EvaluateGeminalElement(excitors[DjIdx] ^ D0,
                                                                      gemPair,
@@ -309,15 +314,16 @@ namespace SCESS::F12_QMC {
                         double pSpawn = tau * abs(clusterWeight * Hj_MEG) / (Na * pSelect * pExcit);
                         int64_t nSpawn = static_cast<int64_t>(pSpawn);
                         pSpawn = pSpawn - (double) nSpawn;
-                        if (pSpawn > randomNumber())
+                        if (pSpawn > rng.Uniform())
                             nSpawn++;
 
                         const int spawnSign = -boost::math::sign(Hj_MEG) * boost::math::sign(clusterWeight) *
                                               excitors[DjIdx].GetSign();
-                        excitorSpawn[DjIdx] += spawnSign * nSpawn;
+                        if (nSpawn != 0)
+                            spawns.push_back({DjIdx, spawnSign * nSpawn});
 
                         //Death/cloning is skipped for a MEG as its amplitude is fixed
-                        continue;
+                        return;
                     }
 
                     //Collapse the excitors onto the reference, accounting for the fermionic sign. The cluster
@@ -333,7 +339,7 @@ namespace SCESS::F12_QMC {
                     }
 
                     if (!isValidCluster || clusterAmplitude == 0.0)
-                        continue;
+                        return;
 
                     //Clusters beyond the truncation level have no excitor but may still spawn into the excitor space
                     const uint32_t DiIdx = excitorIndex.Find(Di ^ D0);
@@ -351,9 +357,9 @@ namespace SCESS::F12_QMC {
                     // of |Dj> changes by dN_j = -tau sign_j H_ji weight, where sign_j is the sign of the excitor
                     // acting on the reference
                     double pExcit = 0.5;
-                    SlaterDet Dj = randomNumber() < 0.5
-                                       ? RandomSingleExcite(Di, randGenerator, nSpatialOrbitals, pExcit)
-                                       : RandomDoubleExcite(Di, randGenerator, nSpatialOrbitals, pExcit);
+                    SlaterDet Dj = rng.Uniform() < 0.5
+                                       ? RandomSingleExcite(Di, rng, nSpatialOrbitals, pExcit)
+                                       : RandomDoubleExcite(Di, rng, nSpatialOrbitals, pExcit);
                     const uint32_t DjIdx = excitorIndex.Find(Dj ^ D0);
 
                     //Cannot spawn onto itself and check J is valid
@@ -363,16 +369,17 @@ namespace SCESS::F12_QMC {
                         double pSpawn = tau * abs(clusterWeight * Hji) / (Na * pSelect * pExcit);
                         int64_t nSpawn = static_cast<int64_t>(pSpawn);
                         pSpawn = pSpawn - (double) nSpawn;
-                        if (pSpawn > randomNumber())
+                        if (pSpawn > rng.Uniform())
                             nSpawn++;
 
                         const int spawnSign = -boost::math::sign(Hji) * boost::math::sign(clusterWeight) *
                                               excitors[DjIdx].GetSign();
-                        excitorSpawn[DjIdx] += spawnSign * nSpawn;
+                        if (nSpawn != 0)
+                            spawns.push_back({DjIdx, spawnSign * nSpawn});
                     }
 
                     if (!isInExcitorSpace)
-                        continue;
+                        return;
 
                     // -- Death --
                     // dN_i = -tau sign_i (H_ii - H_00 - S) weight
@@ -381,31 +388,60 @@ namespace SCESS::F12_QMC {
                     double pCloneDeath = tau * abs(clusterWeight) * (Hii - shift) / (Na * pSelect);
                     int64_t nKill = static_cast<int64_t>(pCloneDeath);
                     pCloneDeath = pCloneDeath - static_cast<double>(nKill);
-                    if (abs(pCloneDeath) > randomNumber()) {
+                    if (abs(pCloneDeath) > rng.Uniform()) {
                         if (pCloneDeath > 0.0)
                             nKill++;
                         else
                             nKill--;
                     }
 
-                    excitorSpawn[DiIdx] -= nKill * boost::math::sign(clusterWeight) * excitors[DiIdx].GetSign();
-                }
+                    if (nKill != 0)
+                        spawns.push_back({DiIdx, -nKill * boost::math::sign(clusterWeight) * excitors[DiIdx].GetSign()});
+                };
+
+                const size_t nChunks = (size_t) ((Na + ATTEMPTS_PER_CHUNK - 1) / ATTEMPTS_PER_CHUNK);
+                if (chunkResults.size() < nChunks)
+                    chunkResults.resize(nChunks);
+                team.ParallelFor(nChunks, [&](size_t chunk, int) {
+                    RNG rng(baseSeed, cycleIndex, chunk);
+                    //Filled locally and swapped in once, as neighbouring chunks' results share cache lines
+                    ChunkResult result;
+                    result.spawns.swap(chunkResults[chunk].spawns);
+                    result.spawns.clear();
+                    std::vector<uint32_t> selection;
+                    const int64_t first = (int64_t) chunk * ATTEMPTS_PER_CHUNK;
+                    const int64_t last = std::min(Na, first + ATTEMPTS_PER_CHUNK);
+                    for (int64_t attempt = first; attempt < last; attempt++)
+                        Attempt(rng, selection, result);
+                    std::swap(chunkResults[chunk], result);
+                });
 
                 // -- Annihilation --
-                // Pairs of particles with opposite signs on the same excitor are removed
-                for (uint32_t I = 0; I < nConventional; I++)
-                    excitorWalkers[I] += excitorSpawn[I];
+                // Pairs of particles with opposite signs on the same excitor are removed. Spawns onto the MEG excitors
+                // are never made, so only the conventional excitors change.
+                double EProjCluster = 0.0;
+                double EProjCluster_F12 = 0.0;
+                for (size_t chunk = 0; chunk < nChunks; chunk++) {
+                    for (const auto &[I, n]: chunkResults[chunk].spawns) {
+                        nExcips -= std::abs(excitorWalkers[I]);
+                        excitorWalkers[I] += n;
+                        nExcips += std::abs(excitorWalkers[I]);
+                    }
+                    EProjCluster += chunkResults[chunk].EProj;
+                    EProjCluster_F12 += chunkResults[chunk].EProj_F12;
+                }
 
-                if (excitorWalkers[0] == 0)
+                if (excitorWalkers[0] == 0) {
                     excitorWalkers[0] = INITIAL_REFERENCE_POPULATION;
+                    nExcips += INITIAL_REFERENCE_POPULATION;
+                }
 
                 //Update the cycle averages for the projected energy
                 EProjCycle += EProjCluster / static_cast<double>(Na);
                 EProjCycle_F12 += EProjCluster_F12 / static_cast<double>(Na);
             }
 
-            nExcips = CountExcips(excitorWalkers);
-
+            sections.Next("CCSD-QMC[MP2-F12]/Report");
             double EProj = (EProjCycle / NUM_CYCLES) + refWfn.E_HF;
             double EProj_F12 = EProjCycle_F12 / NUM_CYCLES;
 

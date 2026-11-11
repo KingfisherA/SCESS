@@ -140,7 +140,8 @@ namespace SCESS::Driver {
         fmt::print("  E(Total) = {} hartrees\n", ciWfn.E_CI(0));
     }
     //
-    void FCIQMC(const char *basisSetName, const Molecule &mol, const char *moleculeName) {
+    void FCIQMC(const char *basisSetName, const Molecule &mol, const char *moleculeName,
+                std::optional<uint64_t> seed) {
         fmt::print(fmt::emphasis::bold, "--- Performing FCIQMC calculation on {} ---\n",
                    moleculeName ? moleculeName : "unknown");
 
@@ -153,7 +154,7 @@ namespace SCESS::Driver {
         fmt::print("{}\n", console.str());
         console.str("");
 
-        double E_FCI = QMC::FCI::FCIQMC(rhfWfn, mints, mol.CalculateVnn(), nullptr, &console);
+        double E_FCI = QMC::FCI::FCIQMC(rhfWfn, mints, mol.CalculateVnn(), nullptr, &console, {}, seed);
         fmt::print("{}\n", console.str());
 
         fmt::print("\n\n--- Full Configuration Interaction Quantum Monte Carlo Single Point Energy ---\n");
@@ -230,7 +231,8 @@ namespace SCESS::Driver {
         fmt::print("  E(Total) = {} hartrees\n", ccsdWfn.E_CCSD + rhfWfn.E_HF + ccsdWfn.E_T);
     }
     //
-    void CCQMC(const char *basisSetName, const Molecule &mol, const char *moleculeName) {
+    void CCQMC(const char *basisSetName, const Molecule &mol, const char *moleculeName,
+               std::optional<uint64_t> seed) {
         fmt::print(fmt::emphasis::bold, "--- Performing CCQMC calculation on {} ---\n",
                    moleculeName ? moleculeName : "unknown");
 
@@ -243,7 +245,7 @@ namespace SCESS::Driver {
         fmt::print("{}\n", console.str());
         console.str("");
 
-        double E_CC = QMC::CC::CCQMC(rhfWfn, mints);
+        double E_CC = QMC::CC::CCQMC(rhfWfn, mints, nullptr, {}, seed);
 
         fmt::print("\n\n--- Coupled-Cluster Quantum Monte Carlo Single Point Energy ---\n");
         fmt::print("  Molecule = {}\n", moleculeName ? moleculeName : "unknown");
@@ -346,10 +348,10 @@ namespace SCESS::Driver {
     //
     //
     void CCSD_QMC_MP2_F12(const char *obsName, const char *cabsName,
-                          const Molecule &mol, const char *moleculeName) {
+                          const Molecule &mol, const char *moleculeName, std::optional<uint64_t> seed) {
         const F12::F12Calculation calc = PrepareF12(obsName, cabsName, mol, true);
 
-        double ECCQMC_F12 = F12_QMC::CCSD_QMC_MP2_F12(calc.hfWfn, calc.ints, calc.idxs);
+        double ECCQMC_F12 = F12_QMC::CCSD_QMC_MP2_F12(calc.hfWfn, calc.ints, calc.idxs, seed);
         double ECorrelation = ECCQMC_F12 - calc.hfWfn.E_HF;
 
         fmt::print(fg(fmt::color::white), "\n\n--- CCSD QMC F12 Single Point Energy ---\n");

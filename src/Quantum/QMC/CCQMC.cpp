@@ -1,7 +1,5 @@
 #include <bit>
-#include <boost/random/mersenne_twister.hpp>
-#include <boost/random/uniform_01.hpp>
-#include <boost/random/uniform_int.hpp>
+#include <random>
 #include <boost/math/special_functions/sign.hpp>
 //
 #include "Quantum/QMC/QMC.h"
@@ -9,6 +7,7 @@
 #include "Dahlia/Tools/Threading.h"
 #include "Quantum/Integrals/IntegralTransforms.h"
 #include "Tensor/TensorParallel.h"
+#include "Utilities/Profiler.h"
 
 //
 //
@@ -18,7 +17,6 @@ namespace SCESS::QMC::CC {
     //
     //
     using namespace Eigen;
-    using namespace boost::random;
     //
     //
 #pragma region CCQMC Utility Functions
@@ -30,14 +28,11 @@ namespace SCESS::QMC::CC {
     //
     //Index of the n-th occupied (or unoccupied) orbital of a bit string
     static uint32_t NthOrbital(OrbBitStr bitStr, uint32_t n, bool occupied, uint32_t nSpatialOrbitals) {
-        for (uint32_t i = 0; i < nSpatialOrbitals; i++)
-            if ((((bitStr >> i) & 1ULL) != 0) == occupied) {
-                if (n == 0)
-                    return i;
-                --n;
-            }
-
-        return nSpatialOrbitals;
+        OrbBitStr orbitals = (occupied ? bitStr : ~bitStr) & OrbitalMask(nSpatialOrbitals);
+        //Clear the n lowest set bits, leaving the n-th as the lowest
+        for (uint32_t k = 0; k < n && orbitals != 0; k++)
+            orbitals &= orbitals - 1;
+        return orbitals == 0 ? nSpatialOrbitals : (uint32_t) std::countr_zero(orbitals);
     }
     //
     uint32_t CountNumElecs(OrbBitStr bitStr, const uint32_t nSpatialOrbitals) {
@@ -45,7 +40,7 @@ namespace SCESS::QMC::CC {
     }
     //
     SlaterDet RandomSingleExcite(SlaterDet I,
-                                 mt19937 &randGenerator,
+                                 RNG &rng,
                                  const uint32_t nSpatialOrbitals,
                                  double &pExcit) {
         //Choose an electron uniformly from every occupied spin orbital and then an unoccupied orbital of the same
@@ -57,8 +52,7 @@ namespace SCESS::QMC::CC {
         if (nOccupied == 0)
             return I;
 
-        uniform_int_distribution<uint32_t> electronDist(0, nOccupied - 1);
-        const uint32_t electron = electronDist(randGenerator);
+        const uint32_t electron = rng.UniformInt(nOccupied);
         const bool isAlpha = electron < nAlpha;
         OrbBitStr &bitStr = isAlpha ? I.GetAlphaOrbitals() : I.GetBetaOrbitals();
 
@@ -66,10 +60,9 @@ namespace SCESS::QMC::CC {
         if (nVirtual == 0)
             return I;
 
-        uniform_int_distribution<uint32_t> virtualDist(0, nVirtual - 1);
         const uint32_t orbitalToDelete = NthOrbital(bitStr, isAlpha ? electron : electron - nAlpha, true,
                                                     nSpatialOrbitals);
-        const uint32_t orbitalToCreate = NthOrbital(bitStr, virtualDist(randGenerator), false, nSpatialOrbitals);
+        const uint32_t orbitalToCreate = NthOrbital(bitStr, rng.UniformInt(nVirtual), false, nSpatialOrbitals);
 
         bitStr ^= (1ULL << orbitalToDelete) | (1ULL << orbitalToCreate);
         pExcit *= 1.0 / (double(nOccupied) * double(nVirtual));
@@ -78,7 +71,7 @@ namespace SCESS::QMC::CC {
     }
     //
     SlaterDet RandomDoubleExcite(SlaterDet I,
-                                 mt19937 &randGenerator,
+                                 RNG &rng,
                                  const uint32_t nSpatialOrbitals,
                                  double &pExcit) {
         //Choose an unordered pair of distinct electrons uniformly, then a pair of unoccupied orbitals with the same
@@ -91,10 +84,8 @@ namespace SCESS::QMC::CC {
         if (nOccupied < 2)
             return I;
 
-        uniform_int_distribution<uint32_t> electron1Dist(0, nOccupied - 1);
-        uniform_int_distribution<uint32_t> electron2Dist(0, nOccupied - 2);
-        uint32_t electron1 = electron1Dist(randGenerator);
-        uint32_t electron2 = electron2Dist(randGenerator);
+        uint32_t electron1 = rng.UniformInt(nOccupied);
+        uint32_t electron2 = rng.UniformInt(nOccupied - 1);
         if (electron2 >= electron1)
             electron2++;
         if (electron2 < electron1)
@@ -114,10 +105,8 @@ namespace SCESS::QMC::CC {
             OrbBitStr &bitStr = isAlpha ? I.GetAlphaOrbitals() : I.GetBetaOrbitals();
             const uint32_t offset = isAlpha ? 0 : nAlpha;
 
-            uniform_int_distribution<uint32_t> virtual1Dist(0, nVirtual - 1);
-            uniform_int_distribution<uint32_t> virtual2Dist(0, nVirtual - 2);
-            uint32_t virtual1 = virtual1Dist(randGenerator);
-            uint32_t virtual2 = virtual2Dist(randGenerator);
+            uint32_t virtual1 = rng.UniformInt(nVirtual);
+            uint32_t virtual2 = rng.UniformInt(nVirtual - 1);
             if (virtual2 >= virtual1)
                 virtual2++;
 
@@ -133,15 +122,12 @@ namespace SCESS::QMC::CC {
             if (nVirtAlpha == 0 || nVirtBeta == 0)
                 return I;
 
-            uniform_int_distribution<uint32_t> virtualAlphaDist(0, nVirtAlpha - 1);
-            uniform_int_distribution<uint32_t> virtualBetaDist(0, nVirtBeta - 1);
-
             OrbBitStr &alpha = I.GetAlphaOrbitals();
             OrbBitStr &beta = I.GetBetaOrbitals();
             alpha ^= (1ULL << NthOrbital(alpha, electron1, true, nSpatialOrbitals)) |
-                     (1ULL << NthOrbital(alpha, virtualAlphaDist(randGenerator), false, nSpatialOrbitals));
+                     (1ULL << NthOrbital(alpha, rng.UniformInt(nVirtAlpha), false, nSpatialOrbitals));
             beta ^= (1ULL << NthOrbital(beta, electron2 - nAlpha, true, nSpatialOrbitals)) |
-                    (1ULL << NthOrbital(beta, virtualBetaDist(randGenerator), false, nSpatialOrbitals));
+                    (1ULL << NthOrbital(beta, rng.UniformInt(nVirtBeta), false, nSpatialOrbitals));
 
             pExcit *= pElectrons / (double(nVirtAlpha) * double(nVirtBeta));
         }
@@ -370,6 +356,8 @@ namespace SCESS::QMC::CC {
 
         std::cout << "--- Coupled Cluster Quantum Monte Carlo ---\n";
 
+        Profile::Sections sections;
+        sections.Next("CCQMC/Setup");
         //Spatial MO integrals; the spin-orbital elements are formed on demand
         const CI::SpinOrbitalIntegrals ints = CI::MakeSpinOrbitalIntegrals(rhfWfn, mints);
 
@@ -382,10 +370,7 @@ namespace SCESS::QMC::CC {
         uint32_t nSpatialOrbitals = rhfWfn.Occ_Alpha.size();
         uint32_t nSpinOrbs = nSpatialOrbitals * 2;
 
-        mt19937 randGenerator(seed ? (uint32_t) *seed : (uint32_t) time(nullptr));
-        //Draw every random number from the same engine so that no two streams are correlated
-        uniform_01<double> unitDist;
-        auto randomNumber = [&randGenerator, &unitDist]() { return unitDist(randGenerator); };
+        const uint64_t baseSeed = seed ? *seed : RandomSeed();
 
         //The reference determinant
         const SlaterDet D0 = SlaterDet::MakeReference(nOccupied, nOccupied);
@@ -395,7 +380,6 @@ namespace SCESS::QMC::CC {
         //The populations of walkers on each of the excitors generated above
         std::vector<int64_t> excitorWalkers(excitors.size(), 0);
         excitorWalkers[0] = INITIAL_REFERENCE_POPULATION;
-        std::vector<int64_t> excitorSpawn(excitors.size(), 0);
 
         //Index of every excitor, and the elements <Di|H|Di> and <D0|H|Di> which are needed for every excitor; the
         //other elements are evaluated as they are needed
@@ -421,32 +405,38 @@ namespace SCESS::QMC::CC {
         int64_t nExcips = CountExcips(excitorWalkers);
         int64_t nExcipsLast = nExcips;
 
+        //The attempts of a cycle are made in chunks of ATTEMPTS_PER_CHUNK on every hardware thread, each chunk with
+        //its own random number stream and list of spawned excips. The lists are added to the populations in chunk
+        //order once every attempt has been made, so for a given seed the result does not depend on the number of
+        //threads.
+        using ExcitorSpawn = Spawn<uint32_t>;
+        std::vector<std::vector<ExcitorSpawn> > chunkSpawns;
+        uint64_t cycleIndex = 0;
+        SpinningTeam team;
+
         for (size_t reportCycle = 0; reportCycle < NUM_REPORT_CYCLES; reportCycle++) {
-            for (size_t cycle = 0; cycle < NUM_CYCLES; cycle++) {
+            sections.Next("CCQMC/Cycles");
+            for (size_t cycle = 0; cycle < NUM_CYCLES; cycle++, cycleIndex++) {
                 if (thread)
                     if (thread->ShouldStop())
                         return 0.0;
 
-                for (auto &val: excitorSpawn)
-                    val = 0;
-
-                nExcips = CountExcips(excitorWalkers);
                 const double N0 = (double) excitorWalkers[0];
 
                 //Number of cluster selection attempts this cycle
                 const int64_t Na = std::max<int64_t>(nExcips, 1);
 
-                //Reused by every attempt so that the selection does not allocate
-                std::vector<uint32_t> selectedExcitorIndices;
-                for (int64_t attempt = 0; attempt < Na; attempt++) {
+                //One cluster selection with its spawning and death, appending the changes to the populations
+                auto Attempt = [&](RNG &rng, std::vector<uint32_t> &selectedExcitorIndices,
+                                   std::vector<ExcitorSpawn> &spawns) {
                     // -- Cluster selection --
                     // A cluster of size s is chosen with probability pSize and s distinct excitors are
                     // chosen uniformly. The 1/s! factor of the exp(T) expansion cancels with the s! orderings
                     // of the selection.
                     double pSize = 1.0;
-                    const uint32_t s = SampleClusterSize(randomNumber(), cumulativeClusterProb, pSize);
+                    const uint32_t s = SampleClusterSize(rng.Uniform(), cumulativeClusterProb, pSize);
                     if (s > nNonRefExcitors)
-                        continue;
+                        return;
 
                     //Probability of selecting given excitors
                     double pClust = 1.0;
@@ -454,10 +444,9 @@ namespace SCESS::QMC::CC {
                     if (s == 0) {
                         selectedExcitorIndices.push_back(0);
                     } else {
-                        uniform_int_distribution<uint32_t> excitorIdxDist(1, nNonRefExcitors);
                         bool repeated = false;
                         for (uint32_t k = 0; k < s && !repeated; k++) {
-                            const uint32_t newIdx = excitorIdxDist(randGenerator);
+                            const uint32_t newIdx = 1 + rng.UniformInt(nNonRefExcitors);
                             //Selecting the same excitor twice ends this attempt (rather than redrawing) so the
                             //probability of every valid cluster remains s! / n^s
                             repeated = std::ranges::find(selectedExcitorIndices, newIdx) !=
@@ -465,7 +454,7 @@ namespace SCESS::QMC::CC {
                             selectedExcitorIndices.push_back(newIdx);
                         }
                         if (repeated)
-                            continue;
+                            return;
 
                         pClust = Integrals::Utils::Factorial(s) * pow(1.0 / double(nNonRefExcitors), s);
                     }
@@ -483,11 +472,11 @@ namespace SCESS::QMC::CC {
                     }
 
                     if (!isValidCluster || clusterAmplitude == 0.0)
-                        continue;
+                        return;
 
                     const uint32_t DiIdx = excitorIndex.Find(Di ^ D0);
                     if (DiIdx == excitors.size())
-                        continue;
+                        return;
 
                     //Signed contribution of this cluster to the coefficient of |Di>, in excips
                     const double clusterWeight = clusterSign * N0 * clusterAmplitude;
@@ -498,9 +487,9 @@ namespace SCESS::QMC::CC {
                     // of |Dj> changes by dN_j = -tau sign_j H_ji weight, where sign_j is the sign of the excitor
                     // acting on the reference
                     double pExcit = 0.5;
-                    SlaterDet Dj = randomNumber() < 0.5
-                                       ? RandomSingleExcite(Di, randGenerator, nSpatialOrbitals, pExcit)
-                                       : RandomDoubleExcite(Di, randGenerator, nSpatialOrbitals, pExcit);
+                    SlaterDet Dj = rng.Uniform() < 0.5
+                                       ? RandomSingleExcite(Di, rng, nSpatialOrbitals, pExcit)
+                                       : RandomDoubleExcite(Di, rng, nSpatialOrbitals, pExcit);
                     const uint32_t DjIdx = excitorIndex.Find(Dj ^ D0);
 
                     //Cannot spawn onto itself and check J is valid
@@ -511,12 +500,13 @@ namespace SCESS::QMC::CC {
                         double pSpawn = tau * abs(clusterWeight * Hji) / (Na * pSelect * pExcit);
                         auto nSpawn = static_cast<int64_t>(pSpawn);
                         pSpawn = pSpawn - (double) nSpawn;
-                        if (pSpawn > randomNumber())
+                        if (pSpawn > rng.Uniform())
                             nSpawn++;
 
                         const int spawnSign = -boost::math::sign(Hji) * boost::math::sign(clusterWeight) *
                                               excitors[DjIdx].GetSign();
-                        excitorSpawn[DjIdx] += spawnSign * nSpawn;
+                        if (nSpawn != 0)
+                            spawns.push_back({DjIdx, spawnSign * nSpawn});
                     }
 
                     // -- Death --
@@ -526,26 +516,50 @@ namespace SCESS::QMC::CC {
                     double pCloneDeath = tau * abs(clusterWeight) * (Hii - shift) / (Na * pSelect);
                     auto nKill = static_cast<int64_t>(pCloneDeath);
                     pCloneDeath = pCloneDeath - (double) nKill;
-                    if (abs(pCloneDeath) > randomNumber()) {
+                    if (abs(pCloneDeath) > rng.Uniform()) {
                         if (pCloneDeath > 0.0)
                             nKill++;
                         else
                             nKill--;
                     }
 
-                    excitorSpawn[DiIdx] -= nKill * boost::math::sign(clusterWeight) * excitors[DiIdx].GetSign();
-                }
+                    if (nKill != 0)
+                        spawns.push_back({DiIdx, -nKill * boost::math::sign(clusterWeight) * excitors[DiIdx].GetSign()});
+                };
+
+                const size_t nChunks = (size_t) ((Na + ATTEMPTS_PER_CHUNK - 1) / ATTEMPTS_PER_CHUNK);
+                if (chunkSpawns.size() < nChunks)
+                    chunkSpawns.resize(nChunks);
+                team.ParallelFor(nChunks, [&](size_t chunk, int) {
+                    RNG rng(baseSeed, cycleIndex, chunk);
+                    //Filled locally and swapped in once, as neighbouring chunks' lists share cache lines
+                    std::vector<ExcitorSpawn> spawns;
+                    spawns.swap(chunkSpawns[chunk]);
+                    spawns.clear();
+                    std::vector<uint32_t> selection;
+                    const int64_t first = (int64_t) chunk * ATTEMPTS_PER_CHUNK;
+                    const int64_t last = std::min(Na, first + ATTEMPTS_PER_CHUNK);
+                    for (int64_t attempt = first; attempt < last; attempt++)
+                        Attempt(rng, selection, spawns);
+                    chunkSpawns[chunk].swap(spawns);
+                });
 
                 // -- Annihilation --
                 // Pairs of particles with opposite signs on the same excitor are removed
-                for (uint32_t I = 0; I < excitorWalkers.size(); I++)
-                    excitorWalkers[I] += excitorSpawn[I];
+                for (size_t chunk = 0; chunk < nChunks; chunk++)
+                    for (const auto &[I, n]: chunkSpawns[chunk]) {
+                        nExcips -= std::abs(excitorWalkers[I]);
+                        excitorWalkers[I] += n;
+                        nExcips += std::abs(excitorWalkers[I]);
+                    }
 
-                if (excitorWalkers[0] == 0)
+                if (excitorWalkers[0] == 0) {
                     excitorWalkers[0] = INITIAL_REFERENCE_POPULATION;
+                    nExcips += INITIAL_REFERENCE_POPULATION;
+                }
             }
 
-            nExcips = CountExcips(excitorWalkers);
+            sections.Next("CCQMC/Projected energy and report");
 
             double EProj = rhfWfn.E_HF + CalculateProjectedEnergy(excitors, excitorWalkers, H_ReferenceRow,
                                                                   excitorIndex, D0, nSpatialOrbitals);
