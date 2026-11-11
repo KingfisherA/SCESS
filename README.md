@@ -110,7 +110,20 @@ can be moved anywhere and started from Finder. The bundle is ad-hoc signed.
 ./build/SCESS/SCESS RHF H2O sto-3g
 ./build/SCESS/SCESS CCSD_F12b H2O cc-pVDZ-F12                      # CABS defaults to cc-pVDZ-F12-OptRI
 ./build/SCESS/SCESS CCSD_F12b H2O cc-pVDZ --CABS aug-cc-pVDZ-OptRI
+./build/SCESS/SCESS CCSD_T NH3 aug-cc-pVTZ --profile               # prints the time of each stage and the peak memory
+./build/SCESS/SCESS CCQMC H2O sto-3g --seed 42                      # reproducible QMC
 ```
+
+## Performance
+Every method runs on all hardware threads. Set `SCESS_NUM_THREADS` to use fewer (to run several calculations side by
+side, for instance); the BLAS (Accelerate on macOS) takes its own `VECLIB_MAXIMUM_THREADS`. `--profile` prints the
+wall time of each stage of a calculation and the peak memory at the end, which is the place to start when a
+calculation is slow.
+
+The QMC methods split each cycle's spawning attempts into chunks with one random number stream each (seeded from
+`--seed`, the cycle and the chunk), so for a given seed the result is the same on any number of threads. Their
+parallel speed-up grows with the population: FCIQMC holds about 100 walkers, a single chunk, and so still runs on one
+thread.
 
 ## Basis sets
 The basis sets are Basis Set Exchange JSON files in `Assets/Basis`, one folder per family. The folder is the family
@@ -181,5 +194,7 @@ Installed separately: Boost, fmt, LAPACK/LAPACKE, Libxc, Libint2, GLFW, GLEW, GL
 - The basis set assets do not have individual references, but all of them are derived from the
   [Basis Set Exchange](https://www.basissetexchange.org/).
 - This software is unstable and may crash. Every method stores the AO two-electron integrals (N⁴ doubles, 1.4 GB for
-  N = 115), and full CI scales factorially with the number of orbitals. Use at your own risk! (H₂O/cc-pVTZ CCSD(T)
-  needs about 650 MB, H₂O/6-31G full CI about 730 MB, and H₂O/cc-pVTZ-F12 CCSD-F12b about 2.5 GB.)
+  N = 115), and full CI scales factorially with the number of orbitals. Use at your own risk! (NH₃/aug-cc-pVTZ
+  CCSD(T), N = 115, peaks at about 2.8 GB: the closed-shell CCSD keeps only the integral blocks with an occupied index
+  and the all-virtual integrals packed by their pair symmetry, rather than all N⁴ MO integrals. H₂O/6-31G full CI
+  needs about 730 MB, and H₂O/cc-pVTZ-F12 CCSD-F12b about 2 GB.)
