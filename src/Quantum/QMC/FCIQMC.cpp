@@ -5,6 +5,7 @@
 //
 #include "Quantum/QMC/QMC.h"
 #include "Quantum/CI/CI.h"
+#include "Utilities/Progress.h"
 #include "Utilities/Utilities.h"
 #include "Quantum/Integrals/Integrals.h"
 #include "Quantum/Integrals/IntegralTransforms.h"
@@ -207,6 +208,7 @@ namespace SCESS::QMC::FCI {
 
             if (onReportCycle)
                 onReportCycle(reportCycle, projEnergy);
+            Progress::Report(Progress::QMC_PLOT, "E(Proj)", (double) reportCycle, projEnergy);
 
             if (reportCycle + 1 > NUM_REPORT_CYCLES - 100) {
                 runningTotalProjEnergy += projEnergy;
@@ -225,6 +227,10 @@ namespace SCESS::QMC::FCI {
             if (reportCycle + 1 > 2 && nParticlesLast != 0 && nParticles != 0)
                 shift = shift - (1.0 / (tau * 1000.0)) * log((double) nParticles / (double) nParticlesLast);
 
+            Progress::Report(Progress::QMC_PLOT, "Shift", (double) reportCycle, rhfWfn.E_HF + shift);
+            Progress::Report(Progress::POPULATION_PLOT, "Walkers", (double) reportCycle, (double) nParticles);
+            Progress::Report(Progress::POPULATION_PLOT, "Occupied determinants", (double) reportCycle,
+                             (double) walkers.size());
             if (console) (*console) << "      Shift: " << shift << '\n';
             if (console) (*console) << "      Number of particles: " << nParticles << '\n';
             if (console) (*console) << "      Occupied determinants: " << walkers.size() << '\n';

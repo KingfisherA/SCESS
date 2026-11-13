@@ -13,6 +13,7 @@
 #include "Quantum/Integrals/IntegralTransforms.h"
 #include "Dahlia/Tools/Threading.h"
 #include "Utilities/Profiler.h"
+#include "Utilities/Progress.h"
 
 
 //
@@ -44,7 +45,8 @@ namespace SCESS::HF {
         if (molecule.GetNoElectrons() % 2 != 0)
             throw std::runtime_error("Closed-shell RHF requires an even number of electrons");
 
-        std::cout << "\nBeginning integral evaluation...\n";
+        if (console)
+            *console << "\nBeginning integral evaluation...\n";
         auto integralStartTP = high_resolution_clock::now();
         Integrals::MolInts integrals = Integrals::EvaluateMolecularIntegrals(basis, molecule.GetAtoms(), thread);
         auto integralEndTP = high_resolution_clock::now();
@@ -155,6 +157,12 @@ namespace SCESS::HF {
 
             if (console)
                 *console << "   RHF(" << scfIter << "): E = " << E_RHF << "      dE = " << delta << '\n';
+            //The first energy is of the zero density guess
+            if (scfIter > 1)
+                Progress::Report(Progress::ENERGY_PLOT, "E(RHF)", (double) scfIter, E_RHF);
+            Progress::Report(Progress::CONVERGENCE_PLOT, "RMS(FDS - SDF)", (double) scfIter, delta);
+            if (scfIter > 1)
+                Progress::Report(Progress::CONVERGENCE_PLOT, "|dE|", (double) scfIter, std::abs(E_RHF - lastEnergy));
 
             if (scfIter > 1 && delta < commutatorLimit && abs(E_RHF - lastEnergy) < convergeLimit) {
                 converged = true;

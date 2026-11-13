@@ -8,6 +8,7 @@
 #include "Quantum/Integrals/IntegralTransforms.h"
 #include "Tensor/TensorParallel.h"
 #include "Utilities/Profiler.h"
+#include "Utilities/Progress.h"
 
 //
 //
@@ -566,6 +567,7 @@ namespace SCESS::QMC::CC {
 
             if (onReportCycle)
                 onReportCycle(reportCycle, EProj);
+            Progress::Report(Progress::QMC_PLOT, "E(Proj)", (double) reportCycle, EProj);
 
             if (!varyShift && nExcips >= TARGET_POPULATION) {
                 varyShift = true;
@@ -580,6 +582,13 @@ namespace SCESS::QMC::CC {
                 nAveraged++;
             }
 
+            Progress::Report(Progress::QMC_PLOT, "Shift", (double) reportCycle, rhfWfn.E_HF + shift);
+            Progress::Report(Progress::POPULATION_PLOT, "Excips", (double) reportCycle, (double) nExcips);
+            Progress::Report(Progress::POPULATION_PLOT, "Reference excips", (double) reportCycle,
+                             (double) excitorWalkers[0]);
+            if (nAveraged != 0)
+                Progress::Report(Progress::QMC_PLOT, "E(Proj) average", (double) reportCycle,
+                                 EProjAverage / double(nAveraged));
             std::cout << "  Cycle(" << reportCycle << "); E(Proj) = " << EProj <<
                     " Shift = " << shift <<
                     " Population = " << nExcips;

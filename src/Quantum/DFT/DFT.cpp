@@ -9,6 +9,7 @@
 #include "Quantum/Integrals/Grid/MolGrid.h"
 #include "XC.h"
 #include "Quantum/Integrals/Grid/Quadrature.h"
+#include "Utilities/Progress.h"
 
 //
 //q
@@ -152,6 +153,10 @@ namespace SCESS::DFT {
             if (console)
                 *console << "   DFT(" << iter << "): E(DFT) = " << E_KS << "          dE = " << dE
                         << "          |FDS-SDF| = " << commutatorRMS << '\n';
+            Progress::Report(Progress::ENERGY_PLOT, "E(KS-DFT)", (double) iter, E_KS);
+            Progress::Report(Progress::CONVERGENCE_PLOT, "RMS(FDS - SDF)", (double) iter, commutatorRMS);
+            if (iter > 0)
+                Progress::Report(Progress::CONVERGENCE_PLOT, "|dE|", (double) iter, dE);
 
             if (iter > 0 && dE < E_CONVERGENCE && commutatorRMS < COMMUTATOR_CONVERGENCE) {
                 converged = true;

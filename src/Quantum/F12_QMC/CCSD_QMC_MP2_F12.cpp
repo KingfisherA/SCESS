@@ -20,6 +20,7 @@
 #include "Dahlia/Tools/Threading.h"
 #include "Tensor/TensorParallel.h"
 #include "Utilities/Profiler.h"
+#include "Utilities/Progress.h"
 //
 
 
@@ -109,12 +110,26 @@ namespace SCESS::F12_QMC {
     double CCSD_QMC_MP2_F12(const HF::HF_Wfn &refWfn,
                             const F12::F12MOIntegrals &ints,
                             F12::F12Idxs f12Idxs,
-                            std::optional<uint64_t> seed) {
+                            std::optional<uint64_t> seed,
+                            const DH::Thread *thread,
+                            std::stringstream *console) {
         using namespace QMC::CC;
         using QMC::ATTEMPTS_PER_CHUNK;
         using QMC::RNG;
 
-        fmt::print("\n\n--- CCSD Quantum Monte Carlo MP2 F12; CCSD[MP2-F12] ---\n\n");
+        //Progress goes to the console if there is one, otherwise to stdout (in colour where given)
+        auto Out = [console](std::string_view text, std::optional<fmt::text_style> style = std::nullopt) {
+            if (console)
+                *console << text;
+            else if (style)
+                fmt::print(*style, "{}", text);
+            else
+                fmt::print("{}", text);
+        };
+        auto ShouldStop = [thread]() { return thread && thread->ShouldStop(); };
+        constexpr double CANCELLED = std::numeric_limits<double>::quiet_NaN();
+
+        Out("\n\n--- CCSD Quantum Monte Carlo MP2 F12; CCSD[MP2-F12] ---\n\n");
 
 
         // -- Parameters for the CCSD_QMC_MP2_F12 procedure --
@@ -144,14 +159,16 @@ namespace SCESS::F12_QMC {
             return CI::CalculateHamiltonianElement(I, J, n, n, soInts);
         };
 
-        fmt::print("Evaluating F12 T2'(1) Intermediates...\n");
+        Out("Evaluating F12 T2'(1) Intermediates...\n");
         Tensor2 F_pq;
         TEITensor V_ijxy, C_xyab, X_xywz, B_xywz;
         F12::MP2_F12_Fixed(refWfn, ints, f12Idxs, &F_pq, &V_ijxy, &C_xyab, &X_xywz, &B_xywz);
         TEITensor V_pqxy, h_pqxy;
         F12::EvaluateAdditionalMP2Intermediates(ints, f12Idxs,
                                                 &V_pqxy, &h_pqxy);
-        fmt::print(fg(fmt::color::green), "Done!\n");
+        Out("Done!\n", fg(fmt::color::green));
+        if (ShouldStop())
+            return CANCELLED;
 
         //The number of doubly occupied orbitals
         //Given we are starting with a RHF determinant, the number of alpha=beta which will equal this
@@ -217,7 +234,7 @@ namespace SCESS::F12_QMC {
         int64_t nExcips = CountExcips(excitorWalkers);
         int64_t nExcipsLast = nExcips;
 
-        fmt::print("\n\n| Cycle No.      | E(Proj_CCSD)/Eh| E(Proj_F12)/Eh | E(Proj Tot)/Eh "
+        Out("\n\n| Cycle No.      | E(Proj_CCSD)/Eh| E(Proj_F12)/Eh | E(Proj Tot)/Eh "
             "| E(S)/Eh        | n(Excips)      | n(Excips D0)   |\n");
 
         //The attempts of a cycle are made in chunks of ATTEMPTS_PER_CHUNK on every hardware thread, each chunk with
@@ -237,6 +254,8 @@ namespace SCESS::F12_QMC {
         for (size_t reportCycle = 0; reportCycle < NUM_REPORT_CYCLES; reportCycle++) {
             sections.Next("CCSD-QMC[MP2-F12]/Cycles");
             for (size_t cycle = 0; cycle < NUM_CYCLES; cycle++, cycleIndex++) {
+                if (ShouldStop())
+                    return CANCELLED;
                 const double N0 = (double) excitorWalkers[0];
 
                 //Number of cluster selection attempts this cycle
@@ -459,25 +478,36 @@ namespace SCESS::F12_QMC {
                 nAveraged++;
             }
 
-            fmt::print(" {:<16} {:<16.8} {:<16.8} {:<16.8} {:<16.8} {:<16} {:<16} \n",
-                       reportCycle,
-                       EProj,
-                       EProj_F12,
-                       EProj + EProj_F12,
-                       shift,
-                       nExcips,
-                       excitorWalkers[0]);
+            Out(fmt::format(" {:<16} {:<16.8} {:<16.8} {:<16.8} {:<16.8} {:<16} {:<16} \n",
+                            reportCycle,
+                            EProj,
+                            EProj_F12,
+                            EProj + EProj_F12,
+                            shift,
+                            nExcips,
+                            excitorWalkers[0]));
+            Progress::Report(Progress::QMC_PLOT, "E(Proj CCSD)", (double) reportCycle, EProj);
+            Progress::Report(Progress::QMC_PLOT, "E(Proj total)", (double) reportCycle, EProj + EProj_F12);
+            Progress::Report(Progress::QMC_PLOT, "Shift", (double) reportCycle, refWfn.E_HF + shift);
+            Progress::Report(Progress::F12_PLOT, "E(Proj F12)", (double) reportCycle, EProj_F12);
+            Progress::Report(Progress::POPULATION_PLOT, "Excips", (double) reportCycle, (double) nExcips);
+            Progress::Report(Progress::POPULATION_PLOT, "Reference excips", (double) reportCycle,
+                             (double) excitorWalkers[0]);
+            if (nAveraged != 0)
+                Progress::Report(Progress::QMC_PLOT, "E(Proj total) average", (double) reportCycle,
+                                 (EProjAverage + EProjAverage_F12) / double(nAveraged));
 
             nExcipsLast = nExcips;
         }
 
-        fmt::print("\n\n");
-        PrintCCQMCWavefunction(std::vector<int64_t>(excitorWalkers.begin(),
+        Out("\n\n");
+        if (!console)
+            PrintCCQMCWavefunction(std::vector<int64_t>(excitorWalkers.begin(),
                                                     excitorWalkers.begin() + nConventional));
 
         if (nAveraged == 0) {
-            fmt::print(fg(fmt::color::crimson),
-                       "!!! No projected energies were averaged (population never reached the target) !!!\n");
+            Out("!!! No projected energies were averaged (population never reached the target) !!!\n",
+                fg(fmt::color::crimson));
             return std::numeric_limits<double>::quiet_NaN();
         }
 

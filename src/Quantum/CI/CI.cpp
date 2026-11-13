@@ -9,6 +9,7 @@
 //
 #include <Eigen/Sparse>
 #include "Dahlia/Tools/Threading.h"
+#include "Utilities/Progress.h"
 
 
 //
@@ -498,6 +499,8 @@ namespace SCESS::CI {
 
             result.eigenvalues = theta;
             result.eigenvectors = X;
+            Progress::Report(Progress::ENERGY_PLOT, "E(CI)", (double) iteration, theta(0));
+            Progress::Report(Progress::CONVERGENCE_PLOT, "|r| (ground state)", (double) iteration, R.col(0).norm());
 
             //Diagonally preconditioned corrections of the unconverged roots
             std::vector<VectorXd> corrections;

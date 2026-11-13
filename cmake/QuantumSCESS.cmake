@@ -54,6 +54,8 @@ add_library(QuantumSCESS SHARED
   "${SCESS_SRC_DIR}/Tensor/TensorBLAS.h"
   "${SCESS_SRC_DIR}/Utilities/Profiler.cpp"
   "${SCESS_SRC_DIR}/Utilities/Profiler.h"
+  "${SCESS_SRC_DIR}/Utilities/Progress.cpp"
+  "${SCESS_SRC_DIR}/Utilities/Progress.h"
   "${SCESS_SRC_DIR}/Tensor/TensorEinsum.h"
   "${SCESS_SRC_DIR}/Tensor/TensorParallel.h"
   "${SCESS_SRC_DIR}/Tensor/TensorSlice.h"

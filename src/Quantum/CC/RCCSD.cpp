@@ -10,6 +10,7 @@
 #include "Tensor/TensorEinsum.h"
 #include "Tensor/TensorSlice.h"
 #include "Utilities/Profiler.h"
+#include "Utilities/Progress.h"
 
 //Closed-shell CCSD in spatial orbitals. The amplitude equations are those of Hirata et al., J. Chem. Phys. 120, 2581
 //(2004), Eqs. (35)-(45), in the form of PySCF's rccsd.update_amps and rintermediates (from which the einsum strings in
@@ -496,6 +497,10 @@ namespace SCESS::CC {
             if (console)
                 *console << "   CCSD(" << iteration << "): E(corr) = " << E << "      dE = " << dE
                         << "      rms(dt) = " << rmsChange << '\n';
+            Progress::Report(Progress::ENERGY_PLOT, "E(CCSD corr)", (double) iteration, E);
+            Progress::Report(Progress::CONVERGENCE_PLOT, "RMS(dt)", (double) iteration, rmsChange);
+            if (iteration > 0)
+                Progress::Report(Progress::CONVERGENCE_PLOT, "|dE|", (double) iteration, dE);
 
             if (dE < ENERGY_CONVERGENCE && rmsChange < AMPLITUDE_CONVERGENCE) {
                 wfn.converged = true;

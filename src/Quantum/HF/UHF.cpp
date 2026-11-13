@@ -11,6 +11,7 @@
 #include "Quantum/Molecule.h"
 #include "Utilities/Utilities.h"
 #include "Utilities/Profiler.h"
+#include "Utilities/Progress.h"
 #include "Quantum/Integrals/IntegralTransforms.h"
 
 //
@@ -170,6 +171,10 @@ namespace SCESS::HF {
 
             if (console)
                 *console << "   UHF(" << scfCount << "): E = " << E_UHF << "      dD = " << delta << '\n';
+            //The first energy is of the zero density guess
+            if (scfCount > 0)
+                Progress::Report(Progress::ENERGY_PLOT, "E(UHF)", (double) scfCount, E_UHF);
+            Progress::Report(Progress::CONVERGENCE_PLOT, "RMS(dD)", (double) scfCount, delta);
 
             scfCount++;
         }

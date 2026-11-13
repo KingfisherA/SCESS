@@ -54,11 +54,14 @@ namespace SCESS::F12_QMC {
     //
     //
     //ints must include F12MOIntegrals::eri_oxpq (PrepareF12Calculation with buildQMCIntegrals). seed defaults to one
-    //from QMC::RandomSeed().
+    //from QMC::RandomSeed(). The calculation stops (returning NaN) once thread is asked to stop. Progress is written
+    //to console when one is given, otherwise to stdout.
     double CCSD_QMC_MP2_F12(const HF::HF_Wfn &refWfn,
                             const F12::F12MOIntegrals &ints,
                             F12::F12Idxs f12Idxs,
-                            std::optional<uint64_t> seed = std::nullopt);
+                            std::optional<uint64_t> seed = std::nullopt,
+                            const DH::Thread *thread = nullptr,
+                            std::stringstream *console = nullptr);
     //
     //
 }
