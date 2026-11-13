@@ -88,7 +88,7 @@ target_compile_definitions(QuantumSCESS
 target_link_libraries(QuantumSCESS
   PUBLIC
     Boost::filesystem
-    Libint2::libint2_cxx
+    Libint2::cxx
     Libxc::xc
     fmt::fmt
   PRIVATE

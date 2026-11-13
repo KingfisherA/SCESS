@@ -47,7 +47,20 @@ include(SCESSHelpers)
 # ---- Dependencies ---------------------------------------------------------------------------------
 find_package(Boost CONFIG REQUIRED COMPONENTS filesystem)
 find_package(fmt CONFIG REQUIRED)
-find_package(Libint2 CONFIG REQUIRED)
+
+# Libint2 comes only from SCESS_LIBINT2_ROOT (the static build, lib/libint2.a), never from a system
+# install. Libint2_DIR is cleared first so a stale cached path (e.g. /usr/local) cannot win.
+set(SCESS_LIBINT2_ROOT "$ENV{HOME}/opt/libint2-am7" CACHE PATH "Libint2 install prefix")
+unset(Libint2_DIR CACHE)
+find_package(Libint2 CONFIG REQUIRED NO_DEFAULT_PATH PATHS "${SCESS_LIBINT2_ROOT}")
+if(NOT TARGET Libint2::int-static)
+  message(FATAL_ERROR "Libint2 in ${SCESS_LIBINT2_ROOT} does not provide the static library (Libint2::int-static)")
+endif()
+# Apple clang searches /usr/local/include before every -isystem directory, so the headers of an older libint2
+# installed there would shadow these ones (and not match this libint2.a: the first integral then crashes). Passing
+# them with -I puts them first.
+set_property(TARGET Libint2::int-static PROPERTY SYSTEM OFF)
+message(STATUS "Using Libint2 ${Libint2_VERSION} from: ${Libint2_DIR}")
 find_package(Libxc CONFIG REQUIRED)
 find_package(LAPACK REQUIRED)
 find_library(LIB_LAPACKE lapacke REQUIRED)
