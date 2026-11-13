@@ -2,24 +2,11 @@
 
 #include "Dahlia/Application/GraphicsApp.h"
 #include "Dahlia/Utilities/Memory.h"
-#include "Dahlia/GUI/Display.h"
 #include "Dahlia/Scene/Camera3D.h"
-#include "Dahlia/Events/WindowEvents.h"
-#include "Dahlia/Layers/LayerStack.h"
-#include "Dahlia/GUI/ImGuiLayer.h"
 
-#include<boost/filesystem.hpp>
+#include <string>
 
 namespace DH {
-    class KeyPressedEvent;
-    class KeyReleasedEvent;
-    class MouseMoveEvent;
-    class MouseButtonPressedEvent;
-    class MouseButtonReleasedEvent;
-    class MouseScrollEvent;
-    class CalculationLayer;
-    class CommandList;
-    class Framebuffer;
     class Texture2D;
 }
 
@@ -30,7 +17,6 @@ namespace SCESS::Viewer {
     public:
         Application();
         ~Application() override = default;
-
 
         [[nodiscard]] static Application &Get() { return *sInstance; }
 
@@ -48,23 +34,39 @@ namespace SCESS::Viewer {
         bool OnInit() override;
         void OnDestroy() override;
 
-        bool OnMouseMove(DH::MouseMoveEvent &e) override;
-        bool OnMouseScroll(DH::MouseScrollEvent &e) override;
+        void LoadSettings();
+        void SaveSettings() const;
 
+        void HandleShortcuts();
         void RenderMenuBar();
-        void RenderSplashScreen();
-        void RenderCameraPanel();
-        void RenderSceneInformation();
+        void RenderViewportWindow();
+        void RenderViewportOverlay(const ImVec2 &origin, const ImVec2 &size, bool hovered);
+        void RenderStatusBar();
+        void RenderAboutPopup();
+        void RenderShortcutsPopup();
+
+        //Points the camera at the whole molecule
+        void FrameMolecule();
+        void OpenXYZ();
+        void ExportResults();
 
         CalculationLayer *mCalcLayer = nullptr;
 
         DH::Camera3D mCam;
-
         static Application *sInstance;
         glm::mat4 mProjectionMatrix;
 
         sRef<DH::Texture2D> mAppIcon;
 
-        bool mSplashScreenOpen = true;
+        bool mThemeApplied = false;
+        bool mOpenAbout = false, mOpenShortcuts = false;
+        //Shown on the first run only
+        bool mFirstRun = true;
+        //Mouse button dragging in the viewport, or -1
+        int mViewportDragButton = -1;
+        bool mViewportHovered = false;
+        //Errors of the menu actions, shown in the status bar
+        std::string mStatusMessage;
+        double mStatusMessageTime = 0.0;
     };
 }

@@ -121,6 +121,29 @@ can be moved anywhere and started from Finder. The bundle is ad-hoc signed.
 ./build/SCESS/SCESS MP2 NH3 6-31G --opt --convergence tight         # loose, normal (default), tight or verytight
 ```
 
+## The viewer
+The viewer opens on water with its panels docked around the 3D view:
+
+- **Molecule**: choose an example, a file in `Assets/Molecules` or any XYZ file (File > Open XYZ..., coordinates in
+  angstrom). Shows the formula, electron count, nuclear repulsion, the number of basis functions in the chosen basis
+  set and the geometry, and sets how the molecule is drawn.
+- **Calculation**: the method, its reference, the basis set (searchable) and, for the F12 methods, the CABS. Problems
+  which would stop the calculation (e.g. RHF with an odd number of electrons, or a basis set missing an element) are
+  shown before it is run. Advanced options set the SCF convergence and the seed of the QMC methods. Set the task to
+  Geometry optimisation to optimise the geometry with GDIIS instead: the view follows each geometry as it is reached,
+  and the optimised geometry replaces the molecule when it finishes, so the next calculation starts from it.
+- **Results**: every calculation of the session, with energy differences from a chosen baseline in hartree, kcal/mol,
+  kJ/mol, eV or cm^-1, the energy components of the selected one and CSV export. Right click a value to copy it at full
+  precision. An optimisation also lists its steps and can copy the optimised geometry as XYZ.
+- **Orbitals**: the molecular orbitals of the selected result (alpha and beta for UHF) and their isosurfaces.
+- **Live Monitor**: the SCF, CC and CI convergence and the QMC energies and populations of the running calculation,
+  reported by the methods through `Utilities/Progress.h`. An optimisation plots the energy, forces and steps of each
+  geometry instead.
+- **Console**: the calculation output, with a filter and a save button.
+
+Drag with the left mouse button to rotate, the right to pan, and scroll (or shift + drag) to zoom; F frames the
+molecule. Cmd/Ctrl + R runs the calculation and Esc stops it. Help > Mouse and Keyboard lists the rest.
+
 ## Performance
 Every method runs on all hardware threads. Set `SCESS_NUM_THREADS` to use fewer (to run several calculations side by
 side, for instance); the BLAS (Accelerate on macOS) takes its own `VECLIB_MAXIMUM_THREADS`. `--profile` prints the
@@ -164,9 +187,9 @@ Both programs find the `Assets` folder (basis sets, molecules and periodic table
 3. An `Assets` folder next to the executable or in the working directory
 4. The source tree's `Assets` folder
 
-The viewer saves its window layout to `~/Library/Application Support/SCESS/imgui.ini` (macOS),
-`~/.config/SCESS/imgui.ini` (Linux) or `%APPDATA%\SCESS\imgui.ini` (Windows). On the first run it
-starts from the default layout in `Assets/imgui.ini`.
+The viewer saves its window layout (`imgui.ini`) and settings (`viewer-settings.json`: text size, units, recent files
+and so on) to `~/Library/Application Support/SCESS` (macOS), `~/.config/SCESS` (Linux) or `%APPDATA%\SCESS`
+(Windows). On the first run, and from View > Reset Layout, the panels are docked in the default layout.
 
 # Project layout
 | Path                 | Contents                                                              |
@@ -175,7 +198,7 @@ starts from the default layout in `Assets/imgui.ini`.
 | `src/SCESS`          | The command line driver                                               |
 | `src/Viewer`         | The graphical viewer                                                  |
 | `src/Resources`      | Asset lookup and the viewer's shaders (GLSL compiled to SPIR-V)       |
-| `Assets`             | Basis sets, molecules, data, icons and the default viewer layout      |
+| `Assets`             | Basis sets, molecules, periodic table data, fonts and icons           |
 | `cmake`              | The per-target CMake scripts and helpers                              |
 | `Libraries`          | Git submodules: Eigen, cppitertools, nlohmann JSON, ImPlot and nfd    |
 | `Scripts`            | Build, package and icon scripts, plus the verification scripts        |

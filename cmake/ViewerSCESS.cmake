@@ -19,6 +19,29 @@ add_library(ViewerSCESSObjects OBJECT
   ${SCESS_SRC_DIR}/Viewer/GUI/CalculationLayer.cpp
   ${SCESS_SRC_DIR}/Viewer/GUI/CalculationLayer.h
   ${SCESS_SRC_DIR}/Viewer/GUI/ImSpinner.h
+  ${SCESS_SRC_DIR}/Viewer/GUI/Theme.cpp
+  ${SCESS_SRC_DIR}/Viewer/GUI/Theme.h
+  ${SCESS_SRC_DIR}/Viewer/GUI/Widgets.cpp
+  ${SCESS_SRC_DIR}/Viewer/GUI/Widgets.h
+  ${SCESS_SRC_DIR}/Viewer/GUI/Panels/ConsolePanel.cpp
+  ${SCESS_SRC_DIR}/Viewer/GUI/Panels/MoleculePanel.cpp
+  ${SCESS_SRC_DIR}/Viewer/GUI/Panels/MonitorPanel.cpp
+  ${SCESS_SRC_DIR}/Viewer/GUI/Panels/OrbitalsPanel.cpp
+  ${SCESS_SRC_DIR}/Viewer/GUI/Panels/Panels.h
+  ${SCESS_SRC_DIR}/Viewer/GUI/Panels/ResultsPanel.cpp
+  ${SCESS_SRC_DIR}/Viewer/GUI/Panels/SetupPanel.cpp
+  ${SCESS_SRC_DIR}/Viewer/GUI/Panels/ViewerContext.cpp
+  ${SCESS_SRC_DIR}/Viewer/Scene/Elements.cpp
+  ${SCESS_SRC_DIR}/Viewer/Scene/Elements.h
+  ${SCESS_SRC_DIR}/Viewer/Scene/OrbitalSurface.cpp
+  ${SCESS_SRC_DIR}/Viewer/Scene/OrbitalSurface.h
+  ${SCESS_SRC_DIR}/Viewer/Scene/SceneRenderer.cpp
+  ${SCESS_SRC_DIR}/Viewer/Scene/SceneRenderer.h
+  ${SCESS_SRC_DIR}/Viewer/Session/CalculationRecord.h
+  ${SCESS_SRC_DIR}/Viewer/Session/CalculationSession.cpp
+  ${SCESS_SRC_DIR}/Viewer/Session/CalculationSession.h
+  ${SCESS_SRC_DIR}/Viewer/Session/Methods.cpp
+  ${SCESS_SRC_DIR}/Viewer/Session/Methods.h
   ${SCESS_SRC_DIR}/Viewer/Isosurfaces/IsosurfaceConstants.cpp
   ${SCESS_SRC_DIR}/Viewer/Isosurfaces/Isosurfaces.cpp
   ${SCESS_SRC_DIR}/Viewer/Isosurfaces/Isosurfaces.h
@@ -38,8 +61,8 @@ dahlia_compile_shaders(ViewerSCESSObjects
   ${SCESS_SRC_DIR}/Resources/Shaders/MoleculeDiffuse.frag
   ${SCESS_SRC_DIR}/Resources/Shaders/IsosurfaceDiffuse.vert
   ${SCESS_SRC_DIR}/Resources/Shaders/IsosurfaceDiffuse.frag
-  ${SCESS_SRC_DIR}/Resources/Shaders/SolidColour.vert
-  ${SCESS_SRC_DIR}/Resources/Shaders/SolidColour.frag
+  ${SCESS_SRC_DIR}/Resources/Shaders/BondDiffuse.vert
+  ${SCESS_SRC_DIR}/Resources/Shaders/BondDiffuse.frag
 )
 
 # ---- ViewerSCESS ----------------------------------------------------------------------------------

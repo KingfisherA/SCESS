@@ -13,8 +13,8 @@ namespace SCESS::Res::ShaderSources {
     std::span<const uint32_t> GetMoleculeDiffuseFrag();
     std::span<const uint32_t> GetIsosurfaceDiffuseVert();
     std::span<const uint32_t> GetIsosurfaceDiffuseFrag();
-    std::span<const uint32_t> GetSolidColourVert();
-    std::span<const uint32_t> GetSolidColourFrag();
+    std::span<const uint32_t> GetBondDiffuseVert();
+    std::span<const uint32_t> GetBondDiffuseFrag();
     //
     //
 }

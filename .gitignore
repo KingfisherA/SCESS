@@ -38,6 +38,8 @@ libs/
 bin-obj/
 bin/
 Fonts/
+# The viewer's monospaced font
+!/Assets/Fonts/
 /Icon/
 Screenshots/
 /Old Source/

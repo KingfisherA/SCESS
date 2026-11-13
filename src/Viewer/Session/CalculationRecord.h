@@ -1,0 +1,125 @@
+#pragma once
+//
+#include <chrono>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+#include <Eigen/Core>
+//
+#include "Quantum/Basis/BasisSet.h"
+#include "Quantum/Molecule.h"
+#include "Quantum/Optimise/GDIIS.h"
+#include "Viewer/Session/Methods.h"
+
+namespace SCESS::Viewer {
+    //
+    //
+    //The molecular orbitals of one spin, ordered by energy
+    struct OrbitalSpin {
+        //"" for restricted orbitals, otherwise "Alpha" or "Beta"
+        std::string label;
+        Eigen::VectorXd energies;
+        //Electrons in each orbital (0-2 for restricted orbitals, 0-1 for alpha or beta)
+        Eigen::VectorXi occupation;
+        //One column of AO coefficients per orbital
+        Eigen::MatrixXd coefficients;
+
+        //Index of the highest occupied orbital, or -1
+        [[nodiscard]] Eigen::Index Homo() const {
+            for (Eigen::Index i = occupation.size() - 1; i >= 0; i--)
+                if (occupation(i) > 0)
+                    return i;
+            return -1;
+        }
+
+        //Index of the lowest unoccupied orbital, or -1
+        [[nodiscard]] Eigen::Index Lumo() const {
+            const Eigen::Index homo = Homo();
+            return homo + 1 < occupation.size() ? homo + 1 : -1;
+        }
+    };
+    //
+    //The orbitals of an SCF solution together with the basis set (and so geometry) they are expanded in
+    struct OrbitalSet {
+        std::vector<OrbitalSpin> spins;
+        BasisSet basis;
+    };
+    //
+    enum class RecordStatus {
+        Succeeded,
+        NotConverged,
+        Failed,
+        Cancelled
+    };
+    //
+    const char *RecordStatusName(RecordStatus status);
+    //
+    struct EnergyComponent {
+        std::string label;
+        //In hartrees
+        double value = 0.0;
+        //Shown for information (e.g. a part of another component, or the MP2 energy of a CCSD-F12b calculation)
+        //rather than summed into the total
+        bool partOfTotal = true;
+    };
+    //
+    //The course of a geometry optimisation
+    struct OptimisationSummary {
+        bool converged = false;
+        //Analytic gradients, or central finite differences of the energy
+        bool analyticGradient = false;
+        Optimise::Convergence convergence = Optimise::Convergence::Normal;
+        //One step per geometry evaluated, the last being the record's geometry
+        std::vector<Optimise::Step> steps;
+        std::shared_ptr<const Molecule> initialGeometry;
+    };
+    //
+    //One finished (or failed, or cancelled) calculation in the results history
+    struct CalculationRecord {
+        uint32_t id = 0;
+        std::string moleculeName;
+        std::string formula;
+        //The geometry the calculation was run on
+        std::shared_ptr<const Molecule> geometry;
+        uint64_t moleculeVersion = 0;
+
+        Reference reference = Reference::RHF;
+        Method method = Method::None;
+        std::string basis;
+        //F12 methods only
+        std::string cabs;
+        std::optional<uint64_t> seed;
+
+        RecordStatus status = RecordStatus::Succeeded;
+        //Why the calculation failed, or any other note
+        std::string message;
+
+        //The parts of the energy in the order they are shown
+        std::vector<EnergyComponent> components;
+        //Total energy including the nuclear repulsion, in hartrees
+        std::optional<double> total;
+        //Energy of the reference determinant the correlation energy is measured from
+        std::optional<double> referenceEnergy;
+
+        double seconds = 0.0;
+        std::chrono::system_clock::time_point finishedAt;
+
+        std::shared_ptr<const OrbitalSet> orbitals;
+
+        //Set for a geometry optimisation; the energies, orbitals and geometry are then those of its last geometry
+        std::optional<OptimisationSummary> optimisation;
+
+        [[nodiscard]] std::string Name() const {
+            return CalculationName(reference, method) + (optimisation ? " opt" : "");
+        }
+
+        [[nodiscard]] std::optional<double> CorrelationEnergy() const {
+            if (method == Method::None || !total || !referenceEnergy)
+                return std::nullopt;
+            return *total - *referenceEnergy;
+        }
+    };
+    //
+    //
+}

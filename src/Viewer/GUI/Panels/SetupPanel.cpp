@@ -1,0 +1,299 @@
+#include "Panels.h"
+//
+#include <algorithm>
+#include <cctype>
+#include <cstdio>
+#include <ImGui/imgui.h>
+//
+#include "Quantum/Basis/BasisSet.h"
+#include "Viewer/GUI/ImSpinner.h"
+#include "Viewer/GUI/Theme.h"
+#include "Viewer/GUI/Widgets.h"
+
+namespace SCESS::Viewer {
+    namespace {
+        bool ContainsIgnoreCase(const std::string &text, const char *filter) {
+            if (!filter || !*filter)
+                return true;
+            const std::string f = filter;
+            const auto it = std::search(text.begin(), text.end(), f.begin(), f.end(), [](char a, char b) {
+                return std::tolower((unsigned char) a) == std::tolower((unsigned char) b);
+            });
+            return it != text.end();
+        }
+    }
+
+    void SetupPanel::DrawBasisCombo(ViewerContext &ctx, const char *id, std::string &selected, bool cabs) {
+        CalculationSession &session = ctx.session;
+        const std::string preview = selected.empty() ? "Choose..." : selected;
+        if (!ImGui::BeginCombo(id, preview.c_str(), ImGuiComboFlags_HeightLargest))
+            return;
+
+        if (ImGui::IsWindowAppearing()) {
+            ImGui::SetKeyboardFocusHere();
+            mBasisFilter[0] = '\0';
+        }
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        ImGui::InputTextWithHint("##filter", "Search basis sets", mBasisFilter, sizeof(mBasisFilter));
+
+        //Orbital basis sets exclude the CABS family; any basis set may be used as a CABS, CABS family first
+        std::vector<std::string> families = BasisLibrary::ListFamilies();
+        if (cabs) {
+            std::erase(families, std::string(BasisLibrary::CABS_FAMILY));
+            families.insert(families.begin(), BasisLibrary::CABS_FAMILY);
+        }
+
+        for (const std::string &family: families) {
+            if (!cabs && family == BasisLibrary::CABS_FAMILY)
+                continue;
+            bool headerShown = false;
+            for (const BasisSetInfo &info: BasisLibrary::List()) {
+                if (info.family != family || !ContainsIgnoreCase(info.name, mBasisFilter))
+                    continue;
+                if (!headerShown) {
+                    ImGui::SeparatorText(family == BasisLibrary::CABS_FAMILY ? "CABS (OptRI)" : family.c_str());
+                    headerShown = true;
+                }
+                const bool isSelected = info.name == selected;
+                if (ImGui::Selectable(info.name.c_str(), isSelected)) {
+                    selected = info.name;
+                    if (cabs)
+                        session.Settings().cabsFollowsBasis = false;
+                    else
+                        session.UpdateDefaultCABS();
+                }
+                if (isSelected && ImGui::IsWindowAppearing())
+                    ImGui::SetScrollHereY();
+                if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal) && session.GetMolecule()) {
+                    const CalculationSession::BasisSize &size = session.GetBasisSize(info.name);
+                    if (size.error.empty())
+                        ImGui::SetTooltip("%zu basis functions for %s", size.functions,
+                                          session.GetMoleculeName().c_str());
+                    else
+                        ImGui::SetTooltip("%s", size.error.c_str());
+                }
+            }
+        }
+        ImGui::EndCombo();
+    }
+
+    void SetupPanel::Draw(ViewerContext &ctx) {
+        if (!ctx.showSetup)
+            return;
+        SetNextPanelClass();
+        if (!ImGui::Begin(PanelName::SETUP, &ctx.showSetup)) {
+            ImGui::End();
+            return;
+        }
+
+        CalculationSession &session = ctx.session;
+        CalculationSettings &settings = session.Settings();
+        const bool running = session.IsRunning();
+        const MethodInfo &method = GetInfo(settings.method);
+
+        ImGui::BeginDisabled(running);
+        if (Widgets::BeginProperties("##setup")) {
+            // -- Task --
+            Widgets::PropertyRow("Task", "Calculate the energy of the current geometry, or move the atoms to the "
+                                 "nearest minimum of the energy (GDIIS)");
+            constexpr const char *TASKS[] = {"Single-point energy", "Geometry optimisation"};
+            if (ImGui::BeginCombo("##task", TASKS[settings.optimiseGeometry ? 1 : 0])) {
+                for (int t = 0; t < 2; t++)
+                    if (ImGui::Selectable(TASKS[t], settings.optimiseGeometry == (t == 1)))
+                        settings.optimiseGeometry = t == 1;
+                ImGui::EndCombo();
+            }
+
+            // -- Correlation method --
+            Widgets::PropertyRow("Method", "The electron correlation method, or None for the SCF reference only");
+            if (ImGui::BeginCombo("##method", method.name, ImGuiComboFlags_HeightLargest)) {
+                const char *lastFamily = nullptr;
+                for (const MethodInfo &m: Methods()) {
+                    if (m.family[0] && (!lastFamily || std::string(lastFamily) != m.family)) {
+                        ImGui::SeparatorText(m.family);
+                        lastFamily = m.family;
+                    }
+                    if (ImGui::Selectable(m.name, m.id == settings.method)) {
+                        settings.method = m.id;
+                        mNote.clear();
+                        if (!IsCompatible(settings.reference, m.id)) {
+                            mNote = std::string(m.name) + " is built on an RHF reference, so the reference was "
+                                    "set to RHF.";
+                            settings.reference = Reference::RHF;
+                        }
+                    }
+                    Widgets::ItemTooltip(m.description);
+                    if (m.id == settings.method && ImGui::IsWindowAppearing())
+                        ImGui::SetItemDefaultFocus();
+                }
+                ImGui::EndCombo();
+            }
+
+            // -- Reference --
+            Widgets::PropertyRow("Reference", "The self-consistent field reference");
+            if (ImGui::BeginCombo("##reference", GetInfo(settings.reference).shortName)) {
+                for (const ReferenceInfo &r: References()) {
+                    std::string reason;
+                    const bool compatible = IsCompatible(r.id, settings.method, &reason);
+                    ImGui::BeginDisabled(!compatible);
+                    if (ImGui::Selectable(r.name, r.id == settings.reference)) {
+                        settings.reference = r.id;
+                        mNote.clear();
+                    }
+                    ImGui::EndDisabled();
+                    Widgets::ItemTooltip(compatible ? r.description : reason.c_str());
+                }
+                ImGui::EndCombo();
+            }
+
+            // -- Basis sets --
+            Widgets::PropertyRow("Basis set", "The orbital basis set (OBS)");
+            DrawBasisCombo(ctx, "##basis", settings.basis, false);
+
+            if (method.isF12) {
+                Widgets::PropertyRow("CABS", "The complementary auxiliary basis set of the F12 methods. The OBS is "
+                                     "projected out of OBS + CABS.");
+                const float checkWidth = ImGui::GetFrameHeight() + ImGui::CalcTextSize("Auto").x +
+                                         ImGui::GetStyle().ItemInnerSpacing.x;
+                ImGui::SetNextItemWidth(-(checkWidth + ImGui::GetStyle().ItemSpacing.x));
+                DrawBasisCombo(ctx, "##cabs", settings.cabs, true);
+                ImGui::SameLine();
+                if (ImGui::Checkbox("Auto", &settings.cabsFollowsBasis))
+                    session.UpdateDefaultCABS();
+                Widgets::ItemTooltip("Use the OptRI set recommended for the orbital basis set, e.g.\n"
+                    "cc-pVDZ-F12 -> cc-pVDZ-F12-OptRI, cc-pVDZ and aug-cc-pVDZ -> aug-cc-pVDZ-OptRI");
+            }
+
+            if (settings.method == Method::None && settings.reference == Reference::KS_DFT) {
+                Widgets::PropertyRow("DFT grid", "Resolution of the molecular integration grid");
+                if (ImGui::BeginCombo("##grid", DFTGridResName(settings.dftGrid))) {
+                    for (int g = 0; g <= (int) DFTGridRes::Ultrafine; g++)
+                        if (ImGui::Selectable(DFTGridResName((DFTGridRes) g), (int) settings.dftGrid == g))
+                            settings.dftGrid = (DFTGridRes) g;
+                    ImGui::EndCombo();
+                }
+            }
+            Widgets::EndProperties();
+        }
+
+        // -- Advanced options --
+        if (ImGui::TreeNode("Advanced")) {
+            if (Widgets::BeginProperties("##advanced")) {
+                const bool hasSCFOptions = !method.isF12 && settings.reference != Reference::KS_DFT;
+                if (hasSCFOptions) {
+                    Widgets::PropertyRow("SCF convergence", "Energy change between SCF iterations at convergence, "
+                                         "in hartrees");
+                    ImGui::InputDouble("##scfConv", &settings.scfConvergence, 0.0, 0.0, "%.0e");
+                    settings.scfConvergence = std::clamp(settings.scfConvergence, 1e-14, 1e-3);
+
+                    Widgets::PropertyRow("SCF max. iterations");
+                    ImGui::InputInt("##scfIter", &settings.scfMaxIterations, 10, 50);
+                    settings.scfMaxIterations = std::clamp(settings.scfMaxIterations, 1, 10000);
+                }
+
+                if (settings.method != Method::None && !method.isF12) {
+                    Widgets::PropertyRow("Reuse SCF", "Skip the RHF calculation when the last one was for the same "
+                                         "molecule, basis set and convergence");
+                    ImGui::Checkbox("##reuse", &settings.reuseSCF);
+                }
+
+                if (method.isStochastic) {
+                    Widgets::PropertyRow("Fixed seed", "Seed the random numbers so the result can be reproduced (on "
+                                         "any number of threads)");
+                    ImGui::Checkbox("##fixedSeed", &settings.fixedSeed);
+                    if (settings.fixedSeed) {
+                        ImGui::SameLine();
+                        ImGui::SetNextItemWidth(-FLT_MIN);
+                        ImGui::InputScalar("##seed", ImGuiDataType_U64, &settings.seed);
+                    }
+                }
+                if (settings.optimiseGeometry) {
+                    Widgets::PropertyRow("Opt. convergence", "Largest force and step (and their RMS) at which the "
+                                         "geometry is converged");
+                    if (ImGui::BeginCombo("##optConv", Optimise::ConvergenceName(settings.optConvergence))) {
+                        for (int c = 0; c <= (int) Optimise::Convergence::VeryTight; c++) {
+                            const auto convergence = (Optimise::Convergence) c;
+                            if (ImGui::Selectable(Optimise::ConvergenceName(convergence),
+                                                  settings.optConvergence == convergence))
+                                settings.optConvergence = convergence;
+                            const Optimise::Criteria criteria = Optimise::GetCriteria(convergence);
+                            char tooltip[160];
+                            std::snprintf(tooltip, sizeof(tooltip), "Max force %.1e, RMS force %.1e Eh/bohr\n"
+                                          "Max step %.1e, RMS step %.1e bohr", criteria.maxForce, criteria.rmsForce,
+                                          criteria.maxStep, criteria.rmsStep);
+                            Widgets::ItemTooltip(tooltip);
+                        }
+                        ImGui::EndCombo();
+                    }
+
+                    Widgets::PropertyRow("Opt. max. geometries", "The optimisation stops (not converged) after "
+                                         "this many geometries");
+                    ImGui::InputInt("##optMax", &settings.optMaxGeometries, 10, 50);
+                    settings.optMaxGeometries = std::clamp(settings.optMaxGeometries, 1, 1000);
+                }
+                if (!hasSCFOptions && settings.method == Method::None && !settings.optimiseGeometry)
+                    ImGui::TextDisabled("No advanced options for this calculation");
+                Widgets::EndProperties();
+            }
+            ImGui::TreePop();
+        }
+        ImGui::EndDisabled();
+
+        // -- Summary --
+        ImGui::Spacing();
+        ImGui::SeparatorText("Summary");
+        if (!mNote.empty())
+            Widgets::ColouredWrappedText(Theme::Colour::Accent, mNote.c_str());
+
+        const std::vector<std::string> problems = session.Problems();
+        if (const Molecule *molecule = session.GetMolecule()) {
+            const Reference reference = settings.method == Method::None ? settings.reference : Reference::RHF;
+            const std::string name = CalculationName(reference, settings.method);
+            ImGui::Text("%s%s / %s on %s", settings.optimiseGeometry ? "Optimise " : "", name.c_str(),
+                        settings.basis.c_str(), session.GetMoleculeName().c_str());
+            if (settings.optimiseGeometry && !method.isStochastic)
+                ImGui::TextDisabled("GDIIS with %s gradients", HasAnalyticGradient(reference, settings.method)
+                                                                   ? "analytic"
+                                                                   : "finite-difference");
+            if (method.isF12)
+                ImGui::TextDisabled("CABS: %s", settings.cabs.empty() ? "none" : settings.cabs.c_str());
+            const CalculationSession::BasisSize &size = session.GetBasisSize(settings.basis);
+            if (size.error.empty())
+                ImGui::TextDisabled("%zu basis functions, %zu electrons", size.functions, molecule->GetNoElectrons());
+            if (session.WillReuseSCF())
+                ImGui::TextColored(Theme::Colour::Success, "Reusing the RHF solution of the last calculation");
+        }
+        for (const std::string &problem: problems)
+            Widgets::ColouredWrappedText(Theme::Colour::Error, problem.c_str());
+        for (const std::string &warning: session.Warnings())
+            Widgets::ColouredWrappedText(Theme::Colour::Warning, warning.c_str());
+
+        // -- Run / stop --
+        ImGui::Spacing();
+        const ImVec2 buttonSize{-FLT_MIN, ImGui::GetFrameHeight() * 1.5f};
+        if (!running) {
+            ImGui::BeginDisabled(!problems.empty());
+            if (Widgets::ColouredButton(settings.optimiseGeometry ? "Optimise geometry" : "Run calculation",
+                                        Theme::Colour::Run, buttonSize))
+                session.Start();
+            ImGui::EndDisabled();
+            Widgets::ItemTooltip(problems.empty() ? "Ctrl/Cmd + R" : "Fix the problems above to run");
+        } else {
+            const bool stopping = session.IsStopping();
+            ImGui::BeginDisabled(stopping);
+            if (Widgets::ColouredButton(stopping ? "Stopping..." : "Stop calculation", Theme::Colour::Stop,
+                                        buttonSize))
+                session.RequestStop();
+            ImGui::EndDisabled();
+            Widgets::ItemTooltip("Esc");
+
+            ImSpinner::SpinnerAtom("##atomSpinner", ImGui::GetFontSize() * 0.6f, 1.5f);
+            ImGui::SameLine();
+            ImGui::TextWrapped("%s %s (%s)", stopping ? "Stopping" : "Running",
+                               session.RunningDescription().c_str(),
+                               Widgets::FormatDuration(session.ElapsedSeconds()).c_str());
+        }
+
+        ImGui::End();
+    }
+}
