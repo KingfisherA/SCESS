@@ -47,9 +47,10 @@ int main(int argc, char *argv[]) {
     boost::algorithm::trim(arg);
   }
 
-  // --profile may appear anywhere and takes no value
+  // --profile and --opt may appear anywhere and take no value
   if (std::erase(args, "--profile") > 0)
     Profile::SetEnabled(true);
+  const bool optimise = std::erase(args, "--opt") > 0;
   if (args.empty()) {
     PrintHelpDialog();
     return 0;
@@ -83,21 +84,8 @@ int main(int argc, char *argv[]) {
     return 1;
   }
 
-  enum class MethodEnum : int {
-    RHF,
-    UHF,
-    DFT,
-    MP2,
-    CCSD,
-    CCSD_T,
-    FCI,
-    FCIQMC,
-    CCQMC,
-    MP2_F12_Fixed,
-    MP2_F12_Opt,
-    CCSD_F12b,
-    CCSD_QMC_MP2_F12
-  } selectedMethod;
+  using MethodEnum = Driver::Method;
+  MethodEnum selectedMethod;
   enum class MoleculeEnum : int { H2, LiH, NH3, H2O } selectedMol;
   std::unordered_map<std::string, MethodEnum> methodMap = {
       {"rhf", MethodEnum::RHF},
@@ -119,7 +107,8 @@ int main(int argc, char *argv[]) {
       {"NH3", MoleculeEnum::NH3},
       {"H2O", MoleculeEnum::H2O},
   };
-  std::unordered_set<std::string> allowableAdditionalOps = {"CABS", "seed"};
+  std::unordered_set<std::string> allowableAdditionalOps = {"CABS", "seed",
+                                                            "convergence"};
   std::unordered_map<std::string, std::string> options;
 
   fmt::print(fmt::emphasis::bold, "\n\n--- Selected Launch Options ---\n");
@@ -191,6 +180,34 @@ int main(int argc, char *argv[]) {
     }
   }
 
+  Optimise::Convergence convergence = Optimise::Convergence::Normal;
+  if (options.contains("convergence")) {
+    std::string level = options.at("convergence");
+    boost::algorithm::to_lower(level);
+    const std::unordered_map<std::string, Optimise::Convergence> levels = {
+        {"loose", Optimise::Convergence::Loose},
+        {"normal", Optimise::Convergence::Normal},
+        {"tight", Optimise::Convergence::Tight},
+        {"verytight", Optimise::Convergence::VeryTight}};
+    if (!levels.contains(level)) {
+      fmt::print(fg(fmt::color::crimson),
+                 "--convergence must be loose, normal, tight or verytight\n");
+      return 1;
+    }
+    convergence = levels.at(level);
+  }
+  if (optimise) {
+    if (Driver::IsStochastic(selectedMethod)) {
+      fmt::print(fg(fmt::color::crimson),
+                 "--opt needs a deterministic method; the QMC energies are "
+                 "stochastic\n");
+      return 1;
+    }
+    fmt::print("    - Task = ");
+    fmt::print(fg(fmt::color::green), "geometry optimisation (GDIIS, {})\n",
+               Optimise::ConvergenceName(convergence));
+  }
+
   Integrals::LibInt::InitLibInt();
 
   Molecule mol;
@@ -246,6 +263,16 @@ int main(int argc, char *argv[]) {
   }
 
   fmt::print("\n\n");
+
+  if (optimise) {
+    const bool converged =
+        Driver::OptimiseGeometry(selectedMethod, selectedBasisSet.c_str(),
+                                 cabsBasisSet, mol, moleculeName, convergence);
+    Integrals::LibInt::CloseLibInt();
+    if (Profile::IsEnabled())
+      fmt::print("\n{}", Profile::Report());
+    return converged ? 0 : 1;
+  }
 
   switch (selectedMethod) {
   case MethodEnum::RHF:
@@ -397,6 +424,12 @@ void PrintHelpDialog() {
              "result is then the same on any number of threads)\n"
              "    --profile = Prints the wall time of each stage of the "
              "calculation and the peak memory at the end\n"
+             "    --opt = Optimises the geometry with GDIIS instead of a "
+             "single-point energy. RHF and UHF\n"
+             "            use analytic gradients, the other methods central "
+             "finite differences (not QMC)\n"
+             "    --convergence = Convergence of --opt: loose, normal "
+             "(default), tight or verytight\n"
              "\n");
 }
 //

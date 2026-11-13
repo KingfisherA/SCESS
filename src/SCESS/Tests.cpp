@@ -19,6 +19,8 @@
 #include "Quantum/Integrals/IntegralsF12.h"
 #include "Quantum/Integrals/IntegralsLibInt.h"
 #include "Quantum/Molecule.h"
+#include "Quantum/Optimise/GDIIS.h"
+#include "Quantum/Optimise/Gradients.h"
 #include "Quantum/QMC/QMC.h"
 #include "Tensor/TensorOperations.h"
 #include "Utilities/Utilities.h"
@@ -72,6 +74,23 @@ constexpr double H2_CCSD_F12B_COUPLING = 0.0007516386;
 constexpr double H2O_CCSD_F12B_CCSD = -0.0431035721;
 constexpr double H2O_CCSD_F12B_COUPLING = 0.0009008077;
 constexpr double H2O_CCSD_F12B_F12 = -0.3009608300;
+// Nuclear gradients (Eh/bohr, x and y of the first H; the molecule is planar
+// and symmetric) and minima, from Scripts/verification/geomopt_check.py
+// (PySCF analytic gradients minimised with SciPy's BFGS)
+constexpr double H2O_RHF_GRAD_HX = -0.0239797779;
+constexpr double H2O_RHF_GRAD_HY = 0.0309369164;
+constexpr double H2O_DZ_RHF_GRAD_HX = 0.0101831988;
+constexpr double H2O_DZ_RHF_GRAD_HY = -0.0073086125;
+// Distorted methyl radical / 6-31G UHF (see the geometry below): x on the
+// first H and y on C
+constexpr double CH3_UHF_GRAD_HX = 0.0093768341;
+constexpr double CH3_UHF_GRAD_CY = -0.0241226474;
+constexpr double H2O_RHF_MIN = -74.9659012173;
+constexpr double H2O_RHF_MIN_R = 0.989409;    // angstrom
+constexpr double H2O_RHF_MIN_ANGLE = 100.0269; // degrees
+constexpr double CH3_UHF_MIN = -39.5466636333;
+constexpr double CH3_UHF_MIN_R = 1.071648;
+constexpr double H2O_MP2_MIN = -75.0061363372;
 } // namespace Reference
 //
 static int gFailures = 0;
@@ -725,6 +744,133 @@ int RunRegressionTests() {
     CheckName("DefaultCABS(cc-pVDZ)", BasisLibrary::DefaultCABS("cc-pVDZ"),
               "aug-cc-pVDZ-OptRI");
     CheckName("DefaultCABS(sto-3g)", BasisLibrary::DefaultCABS("sto-3g"), "");
+  }
+
+  // A distorted methyl radical (9 electrons, so UHF). Not e.g. OH: from its
+  // core Hamiltonian guess SCESS's UHF converges to an excited state of OH.
+  const double A = ANGSTROM_2_BOHR;
+  const Molecule methyl({Atom("C", {0.0, 0.0, 0.0}),
+                         Atom("H", {1.08 * A, 0.0, 0.1 * A}),
+                         Atom("H", {-0.55 * A, 0.95 * A, 0.0}),
+                         Atom("H", {-0.52 * A, -0.92 * A, -0.05 * A})});
+  // Energy and analytic gradient of an SCF wavefunction
+  auto SCFPoint = [](const Molecule &mol, const char *basisName, bool uhf)
+      -> std::optional<Optimise::Point> {
+    const BasisSet basis(basisName, mol);
+    std::stringstream ss;
+    const HF::HF_Wfn wfn =
+        uhf ? HF::UHF(mol, basis, 1e-12, 200, nullptr, nullptr, &ss)
+            : HF::RHF(mol, basis, 1e-12, 200, nullptr, nullptr, &ss);
+    const std::optional<Gradients::Gradient> gradient =
+        Gradients::SCF(mol, basis, wfn);
+    if (!gradient)
+      return std::nullopt;
+    return Optimise::Point{wfn.E_HF, *gradient};
+  };
+
+  fmt::print(fmt::emphasis::bold, "\n--- Analytic SCF gradients ---\n");
+  {
+    // Against central differences of the SCF energy (a smaller step than the
+    // default, as the energies are converged to 1e-12) and PySCF
+    auto Check = [&](const char *label, const Molecule &mol,
+                     const char *basisName, bool uhf, int component,
+                     size_t atom, double reference) {
+      const Gradients::Gradient analytic =
+          SCFPoint(mol, basisName, uhf)->gradient;
+      const Gradients::Gradient numerical = *Gradients::FiniteDifference(
+          mol,
+          [&](const Molecule &m) -> std::optional<double> {
+            return SCFPoint(m, basisName, uhf)->energy;
+          },
+          1e-3);
+      CheckEnergy((std::string(label) + " max |analytic - finite diff.|").c_str(),
+                  (analytic - numerical).cwiseAbs().maxCoeff(), 0.0, 2e-6);
+      CheckEnergy((std::string(label) + " gradient vs PySCF").c_str(),
+                  analytic(component, (Eigen::Index)atom), reference, 1e-6);
+      CheckEnergy((std::string(label) + " |sum of gradient|").c_str(),
+                  analytic.rowwise().sum().norm(), 0.0, 1e-8);
+    };
+    const Molecule water = Molecule::GenerateWaterMolecule();
+    Check("H2O / STO-3G RHF dE/dx(H)", water, "sto-3g", false, 0, 0,
+          Reference::H2O_RHF_GRAD_HX);
+    Check("H2O / STO-3G RHF dE/dy(H)", water, "sto-3g", false, 1, 0,
+          Reference::H2O_RHF_GRAD_HY);
+    Check("H2O / cc-pVDZ RHF dE/dx(H)", water, "cc-pvdz", false, 0, 0,
+          Reference::H2O_DZ_RHF_GRAD_HX);
+    Check("H2O / cc-pVDZ RHF dE/dy(H)", water, "cc-pvdz", false, 1, 0,
+          Reference::H2O_DZ_RHF_GRAD_HY);
+    Check("CH3 / 6-31G UHF dE/dx(H)", methyl, "6-31g", true, 0, 1,
+          Reference::CH3_UHF_GRAD_HX);
+    Check("CH3 / 6-31G UHF dE/dy(C)", methyl, "6-31g", true, 1, 0,
+          Reference::CH3_UHF_GRAD_CY);
+  }
+
+  fmt::print(fmt::emphasis::bold, "\n--- GDIIS geometry optimisation ---\n");
+  {
+    auto Distance = [](const Molecule &m, size_t a, size_t b) {
+      return (m.GetAtom(a).GetPos() - m.GetAtom(b).GetPos()).norm() /
+             ANGSTROM_2_BOHR;
+    };
+    auto Angle = [](const Molecule &m, size_t a, size_t centre, size_t b) {
+      const Eigen::Vector3d u = m.GetAtom(a).GetPos() - m.GetAtom(centre).GetPos();
+      const Eigen::Vector3d v = m.GetAtom(b).GetPos() - m.GetAtom(centre).GetPos();
+      return std::acos(u.dot(v) / (u.norm() * v.norm())) * 180.0 / M_PI;
+    };
+    auto Report = [](const char *label, const Optimise::Result &result) {
+      fmt::print(result.Converged() ? fg(fmt::color::green)
+                                    : fg(fmt::color::crimson),
+                 "  [{}] {}: {} after {} geometries\n",
+                 result.Converged() ? "PASS" : "FAIL", label,
+                 result.Converged() ? "converged" : "not converged",
+                 result.history.size());
+      if (!result.Converged())
+        gFailures++;
+    };
+
+    Optimise::Settings tight;
+    tight.criteria = Optimise::GetCriteria(Optimise::Convergence::Tight);
+
+    const Optimise::Result water = Optimise::GDIIS(
+        Molecule::GenerateWaterMolecule(),
+        [&](const Molecule &m) { return SCFPoint(m, "sto-3g", false); }, tight);
+    Report("H2O / STO-3G RHF", water);
+    CheckEnergy("H2O / STO-3G RHF minimum", water.energy, Reference::H2O_RHF_MIN,
+                1e-7);
+    CheckEnergy("r(OH) / angstrom", Distance(water.geometry, 0, 1),
+                Reference::H2O_RHF_MIN_R, 1e-4);
+    CheckEnergy("angle(HOH) / degrees", Angle(water.geometry, 0, 1, 2),
+                Reference::H2O_RHF_MIN_ANGLE, 1e-2);
+
+    const Optimise::Result ch3 = Optimise::GDIIS(
+        methyl, [&](const Molecule &m) { return SCFPoint(m, "6-31g", true); },
+        tight);
+    Report("CH3 / 6-31G UHF", ch3);
+    CheckEnergy("CH3 / 6-31G UHF minimum", ch3.energy, Reference::CH3_UHF_MIN,
+                1e-7);
+    CheckEnergy("r(CH) / angstrom", Distance(ch3.geometry, 0, 1),
+                Reference::CH3_UHF_MIN_R, 1e-4);
+
+    // MP2 has no analytic gradient, so this exercises the finite differences
+    auto MP2Energy = [](const Molecule &m) -> std::optional<double> {
+      const BasisSet basis("sto-3g", m);
+      Integrals::MolInts mints;
+      std::stringstream ss;
+      const HF::HF_Wfn rhf =
+          HF::RHF(m, basis, 1e-12, 200, &mints, nullptr, &ss);
+      return rhf.E_HF + HF::MP2_RHF_ClosedShellAO(rhf, mints.eri);
+    };
+    const Optimise::Result mp2 = Optimise::GDIIS(
+        Molecule::GenerateWaterMolecule(),
+        [&](const Molecule &m) -> std::optional<Optimise::Point> {
+          const std::optional<double> energy = MP2Energy(m);
+          const auto gradient = Gradients::FiniteDifference(m, MP2Energy);
+          if (!energy || !gradient)
+            return std::nullopt;
+          return Optimise::Point{*energy, *gradient};
+        });
+    Report("H2O / STO-3G MP2 (finite-difference gradients)", mp2);
+    CheckEnergy("H2O / STO-3G MP2 minimum", mp2.energy, Reference::H2O_MP2_MIN,
+                1e-6);
   }
 
   if (gFailures == 0)

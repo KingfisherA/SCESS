@@ -15,8 +15,11 @@
 #include "Quantum/F12/F12.h"
 #include "Quantum/F12_QMC/F12_QMC.h"
 //
+#include "Quantum/Optimise/Gradients.h"
 #include "Quantum/QMC/QMC.h"
 #include "Tensor/TensorOperations.h"
+//
+#include <iostream>
 //
 
 
@@ -367,6 +370,170 @@ namespace SCESS::Driver {
                    calc.hfWfn.E_HF +
                    calc.E_CABSSingles +
                    ECorrelation);
+    }
+    //
+    //
+#pragma endregion
+    //
+    //
+#pragma region Geometry optimisation
+    //
+    //
+    bool IsStochastic(Method method) {
+        return method == Method::FCIQMC || method == Method::CCQMC || method == Method::CCSD_QMC_MP2_F12;
+    }
+    //
+    bool HasAnalyticGradient(Method method) {
+        return method == Method::RHF || method == Method::UHF;
+    }
+    //
+    namespace {
+        //SCF convergence of the optimisation's energies: finite differences divide their errors by the step
+        constexpr double OPT_SCF_CONVERGENCE = 1e-10;
+        constexpr size_t OPT_SCF_MAX_ITERATIONS = 200;
+        //
+        //The total energy of a geometry with any deterministic method, or nothing if it did not converge. The
+        //method's output goes to console.
+        std::optional<double> Energy(Method method, const char *basisSetName, const char *cabsName,
+                                     const Molecule &mol, std::stringstream &console) {
+            if (IsStochastic(method))
+                throw std::invalid_argument("A stochastic method has no well-defined geometry gradient");
+
+            switch (method) {
+                case Method::MP2_F12_Fixed:
+                case Method::MP2_F12_Opt:
+                case Method::CCSD_F12b: {
+                    const F12::F12Calculation calc = F12::PrepareF12Calculation(basisSetName, cabsName, mol, nullptr,
+                                                                                &console);
+                    const double reference = calc.hfWfn.E_HF + calc.E_CABSSingles;
+                    if (method == Method::CCSD_F12b) {
+                        const F12::CCSD_F12bResult result = F12::CCSD_F12b(calc, nullptr, &console);
+                        if (!result.converged)
+                            return std::nullopt;
+                        return reference + result.CorrelationEnergy();
+                    }
+                    const F12::MP2F12Result result = method == Method::MP2_F12_Fixed
+                                                         ? F12::MP2_F12_Fixed(calc.hfWfn, calc.ints, calc.idxs)
+                                                         : F12::MP2_F12_Optimise(calc.hfWfn, calc.ints, calc.idxs);
+                    return reference + result.E_MP2 + result.E_F12_MP2;
+                }
+                default:
+                    break;
+            }
+
+            const BasisSet basisSet(basisSetName, mol);
+            if (method == Method::DFT)
+                return DFT::KS_DFT(mol, basisSet, Quadrature::MolGrid::MEDIUM_RES, nullptr, &console).E_KS;
+            if (method == Method::UHF)
+                return HF::UHF(mol, basisSet, OPT_SCF_CONVERGENCE, OPT_SCF_MAX_ITERATIONS, nullptr, nullptr,
+                               &console).E_HF;
+
+            Integrals::MolInts mints;
+            const HF::HF_Wfn rhf = HF::RHF(mol, basisSet, OPT_SCF_CONVERGENCE, OPT_SCF_MAX_ITERATIONS, &mints,
+                                           nullptr, &console);
+            switch (method) {
+                case Method::RHF:
+                    return rhf.E_HF;
+                case Method::MP2:
+                    return rhf.E_HF + HF::MP2_RHF_ClosedShellAO(rhf, mints.eri, nullptr, &console);
+                case Method::CCSD:
+                case Method::CCSD_T: {
+                    const CC::RCCSD_Wfn ccsd = method == Method::CCSD
+                                                   ? CC::RCCSD_DIIS(rhf, mints, nullptr, &console)
+                                                   : CC::RCCSD_T(rhf, mints, nullptr, &console);
+                    if (!ccsd.converged)
+                        return std::nullopt;
+                    return rhf.E_HF + ccsd.E_CCSD + (method == Method::CCSD_T ? ccsd.E_T : 0.0);
+                }
+                case Method::FCI: {
+                    const CI::CI_Wfn ci = CI::CI(rhf, mints, mol.CalculateVnn(), -1, nullptr, &console);
+                    if (ci.E_CI.size() == 0)
+                        return std::nullopt;
+                    return ci.E_CI(0);
+                }
+                default:
+                    throw std::logic_error("Unhandled method");
+            }
+        }
+    }
+    //
+    bool OptimiseGeometry(Method method, const char *basisSetName, const char *cabsName, const Molecule &mol,
+                          const char *moleculeName, Optimise::Convergence convergence) {
+        fmt::print(fmt::emphasis::bold, "--- Optimising the geometry of {} ---\n",
+                   moleculeName ? moleculeName : "unknown");
+        if (IsStochastic(method)) {
+            fmt::print(fg(fmt::color::crimson), "Geometry optimisation needs a deterministic method; the QMC "
+                       "energies are stochastic\n");
+            return false;
+        }
+        const bool analytic = HasAnalyticGradient(method);
+        fmt::print("  Gradients: {}\n  Convergence: {}\n\n",
+                   analytic
+                       ? std::string("analytic")
+                       : fmt::format("central finite differences ({} energies per geometry)",
+                                     6 * mol.GetNoAtoms() + 1),
+                   Optimise::ConvergenceName(convergence));
+
+        //The output of the individual calculations is not shown, only that of the optimiser
+        auto Evaluate = [&](const Molecule &m) -> std::optional<Optimise::Point> {
+            std::stringstream console;
+            if (analytic) {
+                const BasisSet basisSet(basisSetName, m);
+                const HF::HF_Wfn wfn = method == Method::UHF
+                                           ? HF::UHF(m, basisSet, OPT_SCF_CONVERGENCE, OPT_SCF_MAX_ITERATIONS,
+                                                     nullptr, nullptr, &console)
+                                           : HF::RHF(m, basisSet, OPT_SCF_CONVERGENCE, OPT_SCF_MAX_ITERATIONS,
+                                                     nullptr, nullptr, &console);
+                const std::optional<Gradients::Gradient> gradient = Gradients::SCF(m, basisSet, wfn);
+                if (!gradient)
+                    return std::nullopt;
+                return Optimise::Point{wfn.E_HF, *gradient};
+            }
+
+            auto E = [&](const Molecule &g) {
+                console.str("");
+                return Energy(method, basisSetName, cabsName, g, console);
+            };
+            const std::optional<double> energy = E(m);
+            if (!energy)
+                return std::nullopt;
+            const std::optional<Gradients::Gradient> gradient = Gradients::FiniteDifference(m, E);
+            if (!gradient)
+                return std::nullopt;
+            return Optimise::Point{*energy, *gradient};
+        };
+
+        Optimise::Settings settings;
+        settings.criteria = Optimise::GetCriteria(convergence);
+        const Optimise::Result result = Optimise::GDIIS(mol, Evaluate, settings, nullptr, &std::cout);
+        std::cout << std::flush;
+
+        if (result.status == Optimise::Status::Failed) {
+            fmt::print(fg(fmt::color::crimson), "Geometry optimisation failed: an energy or gradient could not be "
+                       "evaluated (e.g. a calculation did not converge)\n");
+            return false;
+        }
+
+        fmt::print("\n--- Geometry Optimisation Summary ---\n");
+        fmt::print("  Molecule = {}\n", moleculeName ? moleculeName : "unknown");
+        fmt::print("  {:>4}  {:>18}  {:>11}  {:>10}  {:>10}  {}\n", "Geom", "E / Eh", "dE / Eh", "max force",
+                   "max step", "step");
+        for (size_t i = 0; i < result.history.size(); i++) {
+            const Optimise::Step &step = result.history[i];
+            const double dE = i ? step.energy - result.history[i - 1].energy : 0.0;
+            fmt::print("  {:>4}  {:>18.10f}  {:>11.3e}  {:>10.3e}  {:>10.3e}  {}\n", step.iteration, step.energy,
+                       dE, step.maxForce, step.maxStep, step.stepType);
+        }
+        if (!result.Converged()) {
+            fmt::print(fg(fmt::color::crimson), "  The optimisation did not converge; the last geometry is:\n");
+            Optimise::WriteXYZ(std::cout, result.geometry, "Last geometry (angstrom)");
+            return false;
+        }
+        fmt::print(fg(fmt::color::green), "  E(Total, optimised) = {:.10f} hartrees after {} geometries\n",
+                   result.energy, result.history.size());
+        fmt::print("  E(optimised) - E(initial) = {:.10f} hartrees\n\n",
+                   result.energy - result.history.front().energy);
+        return true;
     }
     //
     //

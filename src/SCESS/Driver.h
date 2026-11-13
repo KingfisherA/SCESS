@@ -1,12 +1,48 @@
 #pragma once
 #include <cstdint>
 #include <optional>
+//
+#include "Quantum/Optimise/GDIIS.h"
 
 namespace SCESS {
     class Molecule;
 }
 
 namespace SCESS::Driver {
+
+    //The theory methods of the command line driver
+    enum class Method : int {
+        RHF,
+        UHF,
+        DFT,
+        MP2,
+        CCSD,
+        CCSD_T,
+        FCI,
+        FCIQMC,
+        CCQMC,
+        MP2_F12_Fixed,
+        MP2_F12_Opt,
+        CCSD_F12b,
+        CCSD_QMC_MP2_F12
+    };
+    //
+    //Whether the method's energy is stochastic (QMC), and so cannot be differentiated to optimise a geometry
+    bool IsStochastic(Method method);
+    //Whether the method has analytic gradients; the others use central finite differences of the energy
+    bool HasAnalyticGradient(Method method);
+
+    // -- Geometry optimisation --
+
+    //GDIIS geometry optimisation of the molecule with any deterministic method. RHF and UHF use analytic gradients,
+    //the other methods finite differences (6 energies per atom per geometry). Prints the optimised geometry.
+    //Returns false if the optimisation failed or did not converge.
+    bool OptimiseGeometry(Method method,
+                          const char *basisSetName,
+                          const char *cabsName,
+                          const Molecule &mol,
+                          const char *moleculeName = nullptr,
+                          Optimise::Convergence convergence = Optimise::Convergence::Normal);
 
     // -- Self-consistent field theories --
 

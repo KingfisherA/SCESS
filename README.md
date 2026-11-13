@@ -30,6 +30,11 @@ viewer to explore the solutions. It is made up of:
         - CCSD-F12b (3C(FIX) ansatz with the CABS approximation, closed-shell spatial-orbital CCSD)
         - CCQMC and FCIQMC
         - CCSD-QMC[MP2-F12]
+- Optimises geometries with GDIIS (Csaszar-Pulay, with the Farkas-Schlegel safeguards) in Cartesian coordinates,
+  starting from Lindh's model Hessian with BFGS updates, RFO fallback steps and a trust radius:
+    - analytic RHF and UHF gradients (libint2 first-derivative integrals)
+    - central finite-difference gradients for every other deterministic method (6 energies per atom per geometry;
+      not the stochastic QMC methods)
 
 # Building
 
@@ -112,6 +117,8 @@ can be moved anywhere and started from Finder. The bundle is ad-hoc signed.
 ./build/SCESS/SCESS CCSD_F12b H2O cc-pVDZ --CABS aug-cc-pVDZ-OptRI
 ./build/SCESS/SCESS CCSD_T NH3 aug-cc-pVTZ --profile               # prints the time of each stage and the peak memory
 ./build/SCESS/SCESS CCQMC H2O sto-3g --seed 42                      # reproducible QMC
+./build/SCESS/SCESS RHF H2O cc-pVDZ --opt                           # GDIIS geometry optimisation
+./build/SCESS/SCESS MP2 NH3 6-31G --opt --convergence tight         # loose, normal (default), tight or verytight
 ```
 
 ## Performance
