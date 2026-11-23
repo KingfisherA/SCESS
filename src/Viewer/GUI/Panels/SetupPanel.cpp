@@ -103,6 +103,13 @@ namespace SCESS::Viewer {
                         settings.optimiseGeometry = t == 1;
                 ImGui::EndCombo();
             }
+            if (settings.optimiseGeometry) {
+                Widgets::PropertyRow("UFF first", "Relax the geometry with the UFF force field (in milliseconds) "
+                                     "before the quantum optimisation, so it starts near a minimum and needs fewer "
+                                     "geometries. Best for drawn or rough geometries; a good experimental geometry "
+                                     "is better left as it is.");
+                ImGui::Checkbox("##preOptimise", &settings.preOptimiseUFF);
+            }
 
             // -- Correlation method --
             Widgets::PropertyRow("Method", "The electron correlation method, or None for the SCF reference only");
@@ -289,9 +296,8 @@ namespace SCESS::Viewer {
             ImGui::Text("%s%s / %s on %s", settings.optimiseGeometry ? "Optimise " : "", name.c_str(),
                         settings.basis.c_str(), session.GetMoleculeName().c_str());
             if (settings.optimiseGeometry && !method.isStochastic)
-                ImGui::TextDisabled("GDIIS with %s gradients", HasAnalyticGradient(reference, settings.method)
-                                                                   ? "analytic"
-                                                                   : "finite-difference");
+                ImGui::TextDisabled("%sGDIIS with %s gradients", settings.preOptimiseUFF ? "UFF, then " : "",
+                                    HasAnalyticGradient(reference, settings.method) ? "analytic" : "finite-difference");
             if (method.isF12)
                 ImGui::TextDisabled("CABS: %s", settings.cabs.empty() ? "none" : settings.cabs.c_str());
             const CalculationSession::BasisSize &size = session.GetBasisSize(settings.basis);

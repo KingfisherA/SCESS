@@ -9,6 +9,7 @@
 #include "Viewer/Scene/OrbitalSurface.h"
 #include "Viewer/Scene/SceneRenderer.h"
 #include "Viewer/Session/CalculationSession.h"
+#include "Viewer/Session/ForceFieldTool.h"
 
 namespace DH {
     class Camera3D;
@@ -49,6 +50,7 @@ namespace SCESS::Viewer {
         CalculationSession mSession;
         SceneRenderer mRenderer;
         OrbitalSurface mSurface;
+        ForceFieldTool mForceField;
         ViewerContext mContext;
 
         MoleculePanel mMoleculePanel;

@@ -8,6 +8,7 @@
 //
 #include "Resources/AssetFolder.h"
 #include "Viewer/GUI/Widgets.h"
+#include "Viewer/Session/ForceFieldTool.h"
 #include "Viewer/Scene/OrbitalSurface.h"
 #include "Viewer/Scene/SceneRenderer.h"
 
@@ -67,6 +68,23 @@ namespace SCESS::Viewer {
         renderer.SetMolecule(session.GetMoleculePtr());
         if (frameMolecule)
             frameMolecule();
+    }
+
+    void ViewerContext::UpdateGeometry(std::shared_ptr<const Molecule> molecule) {
+        if (session.IsRunning() || !molecule || molecule == session.GetMoleculePtr())
+            return;
+        session.UpdateGeometry(molecule);
+        //An orbital isosurface is of the geometry it was calculated on
+        surface.Clear(renderer);
+        renderer.SetMolecule(std::move(molecule));
+    }
+
+    void ViewerContext::RevertForceField() {
+        const std::shared_ptr<const Molecule> original = forceField.OriginalGeometry();
+        if (!original || session.IsRunning())
+            return;
+        forceField.Reset();
+        UpdateGeometry(original);
     }
 
     bool ViewerContext::OpenXYZ(std::string &error) {

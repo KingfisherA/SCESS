@@ -145,12 +145,18 @@ The viewer opens on water with its panels docked around the 3D view:
 - **Molecule**: choose an example (including the noble gas atoms He–Xe, the silver atom and silver hydride for
   Dirac-Hartree-Fock), a file in `Assets/Molecules` or any XYZ file (File > Open XYZ..., coordinates in
   angstrom). Shows the formula, electron count, nuclear repulsion, the number of basis functions in the chosen basis
-  set and the geometry, and sets how the molecule is drawn.
+  set and the geometry (with each atom's UFF type), and sets how the molecule is drawn. **Force field (UFF)** relaxes
+  the geometry in real time (Relax geometry, the viewport's Relax (UFF) button or Cmd/Ctrl + U), showing the energy,
+  largest force and the energy of each kind of term as the atoms move, and Revert goes back to the geometry before.
+  Alt/Option + drag an atom in the viewport to move it: with Relax on drag the rest of the molecule follows. The bonds
+  are perceived when the force field first takes a molecule and kept while it moves the atoms, so a dragged atom
+  returns to its bonds.
 - **Calculation**: the method, its reference, the basis set (searchable) and, for the F12 methods, the CABS. Problems
   which would stop the calculation (e.g. RHF with an odd number of electrons, or a basis set missing an element) are
   shown before it is run. Advanced options set the SCF convergence and the seed of the QMC methods. Set the task to
   Geometry optimisation to optimise the geometry with GDIIS instead: the view follows each geometry as it is reached,
-  and the optimised geometry replaces the molecule when it finishes, so the next calculation starts from it.
+  and the optimised geometry replaces the molecule when it finishes, so the next calculation starts from it. Tick UFF
+  first to relax a rough geometry with the force field before the quantum optimisation.
 - **Results**: every calculation of the session, with energy differences from a chosen baseline in hartree, kcal/mol,
   kJ/mol, eV or cm^-1, the energy components of the selected one and CSV export. Right click a value to copy it at full
   precision. An optimisation also lists its steps and can copy the optimised geometry as XYZ.
@@ -163,7 +169,7 @@ The viewer opens on water with its panels docked around the 3D view:
 - **Console**: the calculation output, with a filter and a save button.
 
 Drag with the left mouse button to rotate, the right to pan, and scroll (or shift + drag) to zoom; F frames the
-molecule. Cmd/Ctrl + R runs the calculation and Esc stops it. Help > Mouse and Keyboard lists the rest.
+molecule; Alt/Option + drag moves an atom. Cmd/Ctrl + R runs the calculation and Esc stops it. Help > Mouse and Keyboard lists the rest.
 
 ## Performance
 Every method runs on all hardware threads. Set `SCESS_NUM_THREADS` to use fewer (to run several calculations side by

@@ -19,6 +19,7 @@
 #include "Viewer/GUI/Theme.h"
 #include "Viewer/GUI/Widgets.h"
 #include "Viewer/Scene/Elements.h"
+#include "Viewer/Session/ForceFieldTool.h"
 #include <boost/filesystem.hpp>
 #include <cfloat>
 #include <string_view>
@@ -106,9 +107,11 @@ namespace SCESS::Viewer {
 #ifdef __APPLE__
     constexpr const char *SHORTCUT_OPEN = "Cmd+O";
     constexpr const char *SHORTCUT_RUN = "Cmd+R";
+    constexpr const char *SHORTCUT_RELAX = "Cmd+U";
 #else
     constexpr const char *SHORTCUT_OPEN = "Ctrl+O";
     constexpr const char *SHORTCUT_RUN = "Ctrl+R";
+    constexpr const char *SHORTCUT_RELAX = "Ctrl+U";
 #endif
 
     // Static Variable Initilisation
@@ -265,6 +268,43 @@ namespace SCESS::Viewer {
         mCam.SetZoom(renderer.MoleculeRadius() / std::sin(narrowHalfFov) * 1.15f);
     }
 
+    void Application::ToggleRelax() {
+        ViewerContext &ctx = mCalcLayer->Context();
+        if (ctx.forceField.IsRelaxing())
+            ctx.forceField.Stop();
+        else if (!ctx.forceField.Relax(ctx.session)) {
+            mStatusMessage = ctx.forceField.GetError();
+            mStatusMessageTime = ImGui::GetTime();
+        }
+    }
+
+    int Application::PickAtom(const ImVec2 &origin, const ImVec2 &size, const ImVec2 &point, ImVec2 *screen) const {
+        const SceneRenderer &renderer = mCalcLayer->Renderer();
+        const Molecule *molecule = renderer.GetMolecule();
+        if (!molecule || !renderer.Style().showMolecule)
+            return -1;
+        const glm::mat4 pv = mProjectionMatrix * mCam.GetViewMatrix();
+        int picked = -1;
+        float nearest = FLT_MAX;
+        for (size_t i = 0; i < molecule->GetNoAtoms(); i++) {
+            const Eigen::Vector3d &p = molecule->GetAtom(i).GetPos();
+            const glm::vec4 clip = pv * glm::vec4((float) p.x(), (float) p.y(), (float) p.z(), 1.0f);
+            if (clip.w <= 1e-4f)
+                continue;
+            const ImVec2 centre{origin.x + (clip.x / clip.w * 0.5f + 0.5f) * size.x,
+                                origin.y + (0.5f - clip.y / clip.w * 0.5f) * size.y};
+            const float radius = renderer.AtomRadius(i) * mProjectionMatrix[1][1] * size.y * 0.5f / clip.w;
+            const float dx = point.x - centre.x, dy = point.y - centre.y;
+            if (dx * dx + dy * dy < radius * radius && clip.w < nearest) {
+                picked = (int) i;
+                nearest = clip.w;
+                if (screen)
+                    *screen = centre;
+            }
+        }
+        return picked;
+    }
+
     void Application::OpenXYZ() {
         std::string error;
         if (!mCalcLayer->Context().OpenXYZ(error)) {
@@ -305,6 +345,8 @@ namespace SCESS::Viewer {
             OpenXYZ();
         if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_R) && session.CanStart())
             session.Start();
+        if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_U) && !session.IsRunning() && session.GetMolecule())
+            ToggleRelax();
         if (session.IsRunning() && !ImGui::GetIO().WantTextInput && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup) &&
             ImGui::IsKeyPressed(ImGuiKey_Escape, false))
             session.RequestStop();
@@ -366,6 +408,13 @@ namespace SCESS::Viewer {
                 session.Start();
             if (ImGui::MenuItem("Stop", "Esc", false, running && !session.IsStopping()))
                 session.RequestStop();
+            ImGui::Separator();
+            if (ImGui::MenuItem("Relax Geometry (UFF)", SHORTCUT_RELAX, ctx.forceField.IsRelaxing(),
+                                !running && session.GetMolecule()))
+                ToggleRelax();
+            if (ImGui::MenuItem("Revert Force Field Geometry", nullptr, false,
+                                !running && ctx.forceField.OriginalGeometry()))
+                ctx.RevertForceField();
             ImGui::EndMenu();
         }
 
@@ -452,7 +501,47 @@ namespace SCESS::Viewer {
         mViewportHovered = hovered || active;
 
         const ImGuiIO &io = ImGui::GetIO();
-        if (active) {
+
+        //Alt (Option) + left drag moves the atom under the mouse in the plane of the screen, and the force field
+        //relaxes the others around it
+        ViewerContext &ctx = mCalcLayer->Context();
+        ForceFieldTool &forceField = ctx.forceField;
+        if (ImGui::IsItemActivated() && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && io.KeyAlt) {
+            ImVec2 centre;
+            const int atom = PickAtom(origin, mViewPortPanelSize, io.MousePos, &centre);
+            if (atom >= 0 && forceField.BeginDrag(ctx.session, (size_t) atom)) {
+                mDraggingAtom = true;
+                mAtomGrabOffset = {io.MousePos.x - centre.x, io.MousePos.y - centre.y};
+            } else if (atom >= 0) {
+                mStatusMessage = forceField.GetError();
+                mStatusMessageTime = ImGui::GetTime();
+            }
+        }
+        if (mDraggingAtom) {
+            const Molecule *molecule = mCalcLayer->Renderer().GetMolecule();
+            const std::optional<size_t> atom = forceField.DraggedAtom();
+            if (active && ImGui::IsMouseDown(ImGuiMouseButton_Left) && atom && molecule &&
+                *atom < molecule->GetNoAtoms()) {
+                if (io.MouseDelta.x != 0.0f || io.MouseDelta.y != 0.0f) {
+                    //The atom keeps its depth: unproject the mouse at the atom's normalised device depth
+                    const glm::mat4 pv = mProjectionMatrix * mCam.GetViewMatrix();
+                    const Eigen::Vector3d &p = molecule->GetAtom(*atom).GetPos();
+                    const glm::vec4 clip = pv * glm::vec4((float) p.x(), (float) p.y(), (float) p.z(), 1.0f);
+                    const ImVec2 target{io.MousePos.x - mAtomGrabOffset.x, io.MousePos.y - mAtomGrabOffset.y};
+                    const glm::vec4 ndc{(target.x - origin.x) / mViewPortPanelSize.x * 2.0f - 1.0f,
+                                        1.0f - (target.y - origin.y) / mViewPortPanelSize.y * 2.0f,
+                                        clip.z / clip.w, 1.0f};
+                    const glm::vec4 world = glm::inverse(pv) * ndc;
+                    if (clip.w > 1e-4f && std::abs(world.w) > 1e-12f)
+                        forceField.DragTo(Eigen::Vector3d(world.x / world.w, world.y / world.w, world.z / world.w));
+                }
+            } else {
+                forceField.EndDrag();
+                mDraggingAtom = false;
+            }
+        }
+
+        if (active && !mDraggingAtom) {
             if (mViewportDragButton < 0)
                 for (int b = 0; b < 3; b++)
                     if (ImGui::IsMouseDown(b)) {
@@ -538,8 +627,21 @@ namespace SCESS::Viewer {
                 drawList->AddCircle(hoveredScreen, hoveredRadius + 2.0f, ImGui::GetColorU32(Theme::Colour::Accent),
                                     0, 2.0f);
                 const Eigen::Vector3d angstrom = atom.GetPos() / ANGSTROM_2_BOHR;
-                ImGui::SetTooltip("%s%d  %s\n(%.4f, %.4f, %.4f) angstrom", atom.GetAtomSymbol().c_str(),
-                                  hoveredAtom + 1, element.name.c_str(), angstrom.x(), angstrom.y(), angstrom.z());
+                ImGui::SetTooltip("%s%d  %s\n(%.4f, %.4f, %.4f) angstrom%s", atom.GetAtomSymbol().c_str(),
+                                  hoveredAtom + 1, element.name.c_str(), angstrom.x(), angstrom.y(), angstrom.z(),
+                                  session.IsRunning() ? "" : "\nAlt/Option + drag to move it");
+            }
+            //The atom being dragged
+            if (const std::optional<size_t> dragged = mCalcLayer->Context().forceField.DraggedAtom();
+                dragged && *dragged < molecule->GetNoAtoms()) {
+                ImVec2 centre;
+                const Eigen::Vector3d &p = molecule->GetAtom(*dragged).GetPos();
+                float depth;
+                if (Project(glm::vec3((float) p.x(), (float) p.y(), (float) p.z()), centre, depth)) {
+                    const float radius = renderer.AtomRadius(*dragged) * mProjectionMatrix[1][1] * size.y * 0.5f /
+                                         depth;
+                    drawList->AddCircle(centre, radius + 3.0f, ImGui::GetColorU32(Theme::Colour::Accent), 0, 3.0f);
+                }
             }
         } else {
             const char *text = "Open an XYZ file (File > Open XYZ...) or choose an example in the Molecule panel";
@@ -601,8 +703,37 @@ namespace SCESS::Viewer {
                 style.showIsosurface = !style.showIsosurface;
             ImGui::PopStyleColor();
         }
+        {
+            const ForceFieldTool &forceField = mCalcLayer->Context().forceField;
+            ImGui::SameLine();
+            ImGui::BeginDisabled(session.IsRunning() || !molecule);
+            ImGui::PushStyleColor(ImGuiCol_Button, forceField.IsRelaxing() ? ImVec4{0.20f, 0.36f, 0.52f, 0.85f}
+                                                                            : ImVec4{0.10f, 0.11f, 0.12f, 0.75f});
+            if (ImGui::Button("Relax (UFF)"))
+                ToggleRelax();
+            ImGui::PopStyleColor();
+            ImGui::EndDisabled();
+            Widgets::ItemTooltip("Relax the geometry with the UFF force field, e.g. before a quantum optimisation "
+                                 "(Ctrl/Cmd + U). Alt/Option + drag an atom to move it.");
+        }
         ImGui::PopStyleVar();
         ImGui::PopStyleColor();
+
+        // -- Force field relaxation --
+        if (const ForceFieldTool &forceField = mCalcLayer->Context().forceField;
+            !session.IsRunning() && (forceField.IsRelaxing() || forceField.DraggedAtom()) &&
+            forceField.GetMinimiser()) {
+            char text[160];
+            std::snprintf(text, sizeof(text), "%s with UFF  E = %.4f kcal/mol",
+                          forceField.DraggedAtom() ? "Dragging" : "Relaxing",
+                          forceField.GetMinimiser()->Energy() * ForceField::KCAL_PER_MOL_PER_HARTREE);
+            //Bottom right, clear of the toolbar
+            const ImVec2 textSize = ImGui::CalcTextSize(text);
+            const ImVec2 at{origin.x + size.x - textSize.x - pad * 2.0f, origin.y + size.y - textSize.y - pad * 2.0f};
+            drawList->AddRectFilled({at.x - pad, at.y}, {origin.x + size.x - pad, at.y + textSize.y + pad},
+                                    IM_COL32(0, 0, 0, 150), 4.0f);
+            drawList->AddText({at.x, at.y + pad * 0.5f}, ImGui::GetColorU32(Theme::Colour::Accent), text);
+        }
 
         // -- Running calculation --
         if (session.IsRunning()) {
@@ -725,6 +856,8 @@ namespace SCESS::Viewer {
                 {"Right drag", "Pan"},
                 {"Shift + drag, scroll", "Zoom"},
                 {"F", "Frame the molecule (viewport hovered)"},
+                {"Alt/Option + left drag", "Move an atom (UFF relaxes the others)"},
+                {"Ctrl/Cmd + U", "Relax the geometry with the UFF force field"},
                 {"Ctrl/Cmd + O", "Open an XYZ file"},
                 {"Ctrl/Cmd + R", "Run the calculation"},
                 {"Esc", "Stop the running calculation"},

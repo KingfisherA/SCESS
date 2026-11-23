@@ -7,8 +7,148 @@
 #include "Viewer/GUI/Widgets.h"
 #include "Viewer/Scene/Elements.h"
 #include "Viewer/Scene/SceneRenderer.h"
+#include "Viewer/Session/ForceFieldTool.h"
 
 namespace SCESS::Viewer {
+    namespace {
+        //kcal/mol/angstrom in one hartree/bohr
+        constexpr double FORCE_UNIT = ForceField::KCAL_PER_MOL_PER_HARTREE * ANGSTROM_2_BOHR;
+
+        struct ForceFieldConvergence {
+            const char *name;
+            //Largest force at convergence, kcal/mol/angstrom
+            double maxForce;
+        };
+        constexpr ForceFieldConvergence FF_CONVERGENCE[] = {
+            {"Loose", 0.1}, {"Normal", 0.01}, {"Tight", 0.001},
+        };
+    }
+
+    void MoleculePanel::DrawForceField(ViewerContext &ctx) {
+        CalculationSession &session = ctx.session;
+        ForceFieldTool &ff = ctx.forceField;
+        ForceFieldTool::Options &options = ff.GetOptions();
+        const bool running = session.IsRunning();
+
+        ImGui::BeginDisabled(running);
+        const float width = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) * 0.5f;
+        if (ff.IsRelaxing()) {
+            if (ImGui::Button("Stop relaxing", {width, 0.0f}))
+                ff.Stop();
+        } else if (Widgets::ColouredButton("Relax geometry", Theme::Colour::Run, {width, 0.0f}))
+            ff.Relax(session);
+        Widgets::ItemTooltip(running
+                                 ? "The geometry cannot be changed while a calculation is running"
+                                 : "Move the atoms to the nearest minimum of the UFF force field energy, a good "
+                                 "starting point for a quantum chemical geometry optimisation (Ctrl/Cmd + U). The "
+                                 "bonds are found from the distances when the force field first takes the molecule "
+                                 "and kept while it moves the atoms.");
+        ImGui::SameLine();
+        ImGui::BeginDisabled(!ff.OriginalGeometry());
+        if (ImGui::Button("Revert", {-FLT_MIN, 0.0f}))
+            ctx.RevertForceField();
+        ImGui::EndDisabled();
+        Widgets::ItemTooltip("Go back to the geometry before the force field moved the atoms");
+        ImGui::EndDisabled();
+
+        if (Widgets::BeginProperties("##forceField")) {
+            Widgets::PropertyRow("Speed", "L-BFGS iterations shown each frame, or Instant to relax as fast as "
+                                 "possible");
+            ImGui::SliderInt("##ffSpeed", &options.iterationsPerFrame, 0, 20,
+                             options.iterationsPerFrame == 0 ? "Instant" : "%d per frame",
+                             ImGuiSliderFlags_AlwaysClamp);
+
+            Widgets::PropertyRow("Convergence", "Largest force on any atom at convergence, in kcal/mol/angstrom");
+            int level = 1;
+            for (int i = 0; i < (int) std::size(FF_CONVERGENCE); i++)
+                if (std::abs(options.minimiser.maxForce * FORCE_UNIT - FF_CONVERGENCE[i].maxForce) <
+                    1e-3 * FF_CONVERGENCE[i].maxForce)
+                    level = i;
+            char preview[64];
+            std::snprintf(preview, sizeof(preview), "%s (%g)", FF_CONVERGENCE[level].name,
+                          FF_CONVERGENCE[level].maxForce);
+            if (ImGui::BeginCombo("##ffConvergence", preview)) {
+                for (int i = 0; i < (int) std::size(FF_CONVERGENCE); i++) {
+                    std::snprintf(preview, sizeof(preview), "%s (%g kcal/mol/A)", FF_CONVERGENCE[i].name,
+                                  FF_CONVERGENCE[i].maxForce);
+                    if (ImGui::Selectable(preview, i == level))
+                        options.minimiser.maxForce = FF_CONVERGENCE[i].maxForce / FORCE_UNIT;
+                }
+                ImGui::EndCombo();
+            }
+
+            Widgets::PropertyRow("Relax on drag", "Relax the other atoms while one is dragged in the viewport "
+                                 "(Alt/Option + drag), and the whole molecule when it is let go");
+            ImGui::Checkbox("##ffDrag", &options.relaxWhileDragging);
+
+            if (const ForceField::Minimiser *minimiser = ff.GetMinimiser()) {
+                Widgets::PropertyRow("E(UFF)", "The force field energy: only differences between geometries of "
+                                     "the same molecule mean anything");
+                ImGui::PushFont(Theme::MonoFont(), 0.0f);
+                ImGui::Text("%.4f kcal/mol", minimiser->Energy() * ForceField::KCAL_PER_MOL_PER_HARTREE);
+                ImGui::PopFont();
+                Widgets::PropertyRow("Max force");
+                ImGui::PushFont(Theme::MonoFont(), 0.0f);
+                ImGui::Text("%.2e kcal/mol/A", minimiser->MaxForce() * FORCE_UNIT);
+                ImGui::PopFont();
+                Widgets::PropertyRow("Status");
+                const ForceField::MinimiseStatus status = minimiser->GetStatus();
+                const bool active = ff.IsRelaxing() || ff.DraggedAtom();
+                const ImVec4 colour = status == ForceField::MinimiseStatus::Converged
+                                          ? Theme::Colour::Success
+                                          : active
+                                                ? Theme::Colour::Accent
+                                                : Theme::Colour::Warning;
+                const char *text = status == ForceField::MinimiseStatus::Running && !active
+                                       ? "Stopped"
+                                       : ForceField::MinimiseStatusName(status);
+                ImGui::TextColored(colour, "%s (%d iterations)", ff.DraggedAtom() ? "Dragging" : text,
+                                   minimiser->Iterations());
+            }
+            Widgets::EndProperties();
+        }
+
+        if (const ForceField::UFF *uff = ff.GetUFF(); uff && ImGui::TreeNode("Energy terms")) {
+            const ForceField::UFFEnergy e = ff.EnergyComponents();
+            const ForceField::UFF::TermCounts counts = uff->GetTermCounts();
+            if (ImGui::BeginTable("##ffTerms", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH |
+                                                  ImGuiTableFlags_SizingStretchProp)) {
+                ImGui::TableSetupColumn("Term");
+                ImGui::TableSetupColumn("Count");
+                ImGui::TableSetupColumn("kcal/mol");
+                ImGui::TableHeadersRow();
+                const std::tuple<const char *, size_t, double> rows[] = {
+                    {"Bond stretch", counts.bonds, e.bond}, {"Angle bend", counts.angles, e.angle},
+                    {"Torsion", counts.torsions, e.torsion}, {"Inversion", counts.inversions, e.inversion},
+                    {"van der Waals", counts.vdw, e.vdw},
+                };
+                ImGui::PushFont(Theme::MonoFont(), 0.0f);
+                for (const auto &[name, count, energy]: rows) {
+                    ImGui::TableNextRow();
+                    ImGui::TableNextColumn();
+                    ImGui::TextUnformatted(name);
+                    ImGui::TableNextColumn();
+                    ImGui::Text("%zu", count);
+                    ImGui::TableNextColumn();
+                    ImGui::Text("%10.4f", energy * ForceField::KCAL_PER_MOL_PER_HARTREE);
+                }
+                ImGui::PopFont();
+                ImGui::EndTable();
+            }
+            ImGui::TreePop();
+        }
+
+        if (!ff.GetError().empty()) {
+            Widgets::ColouredWrappedText(Theme::Colour::Error, ff.GetError().c_str());
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Dismiss##ff"))
+                ff.ClearError();
+        }
+        Widgets::ColouredWrappedText(Theme::Colour::Muted,
+                                     "Alt/Option + drag an atom in the viewport to move it; with Relax on drag the "
+                                     "other atoms follow it.");
+    }
+
     void MoleculePanel::Draw(ViewerContext &ctx) {
         if (!ctx.showMolecule)
             return;
@@ -113,15 +253,19 @@ namespace SCESS::Viewer {
             const double scale = mGeometryInAngstrom ? 1.0 / ANGSTROM_2_BOHR : 1.0;
             const float height = ImGui::GetTextLineHeightWithSpacing() *
                                  (float) std::min<size_t>(molecule->GetNoAtoms() + 1, 12) + 8.0f;
-            if (ImGui::BeginTable("##geometry", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH |
-                                                   ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingStretchProp,
-                                  {0.0f, height})) {
+            const std::vector<std::string> *types = ctx.forceField.AtomTypes(session);
+            if (ImGui::BeginTable("##geometry", types ? 6 : 5, ImGuiTableFlags_RowBg |
+                                                              ImGuiTableFlags_BordersInnerH |
+                                                              ImGuiTableFlags_ScrollY |
+                                                              ImGuiTableFlags_SizingStretchProp, {0.0f, height})) {
                 ImGui::TableSetupScrollFreeze(0, 1);
                 ImGui::TableSetupColumn("#", ImGuiTableColumnFlags_WidthFixed);
                 ImGui::TableSetupColumn("Atom", ImGuiTableColumnFlags_WidthFixed);
                 ImGui::TableSetupColumn("x");
                 ImGui::TableSetupColumn("y");
                 ImGui::TableSetupColumn("z");
+                if (types)
+                    ImGui::TableSetupColumn("UFF", ImGuiTableColumnFlags_WidthFixed);
                 ImGui::TableHeadersRow();
                 ImGui::PushFont(Theme::MonoFont(), 0.0f);
                 for (size_t i = 0; i < molecule->GetNoAtoms(); i++) {
@@ -137,11 +281,23 @@ namespace SCESS::Viewer {
                         ImGui::TableNextColumn();
                         ImGui::Text("%10.5f", atom.GetPos()[d] * scale);
                     }
+                    if (types && i < types->size()) {
+                        ImGui::TableNextColumn();
+                        ImGui::TextUnformatted((*types)[i].c_str());
+                        if (ImGui::IsItemHovered())
+                            ImGui::SetTooltip("UFF atom type: element, then 1 linear, 2 trigonal, R resonant "
+                                              "(aromatic or conjugated), 3 tetrahedral, 4 square planar or 6 "
+                                              "octahedral, and the oxidation state");
+                    }
                 }
                 ImGui::PopFont();
                 ImGui::EndTable();
             }
         }
+
+        // -- Force field --
+        if (ImGui::CollapsingHeader("Force field (UFF)", ImGuiTreeNodeFlags_DefaultOpen))
+            DrawForceField(ctx);
 
         // -- Display --
         if (ImGui::CollapsingHeader("Display", ImGuiTreeNodeFlags_DefaultOpen)) {

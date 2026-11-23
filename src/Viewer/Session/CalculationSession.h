@@ -78,6 +78,8 @@ namespace SCESS::Viewer {
         uint64_t seed = 1;
         //Optimise the geometry (GDIIS) rather than calculate the energy of the current one
         bool optimiseGeometry = false;
+        //Relax the geometry with the UFF force field before the quantum optimisation
+        bool preOptimiseUFF = false;
         Optimise::Convergence optConvergence = Optimise::Convergence::Normal;
         //Most geometries evaluated
         int optMaxGeometries = 50;
@@ -109,6 +111,9 @@ namespace SCESS::Viewer {
         void SetMolecule(Molecule molecule, std::string name);
         //As above, sharing an existing molecule (e.g. the geometry of a record); the same molecule is not replaced
         void SetMolecule(std::shared_ptr<const Molecule> molecule, std::string name);
+        //Moves the atoms of the molecule (e.g. as the force field relaxes it), keeping its name; the molecule
+        //should have the same atoms (not while a calculation is running)
+        void UpdateGeometry(std::shared_ptr<const Molecule> molecule);
         [[nodiscard]] const Molecule *GetMolecule() const { return mMolecule.get(); }
         [[nodiscard]] std::shared_ptr<const Molecule> GetMoleculePtr() const { return mMolecule; }
         [[nodiscard]] const std::string &GetMoleculeName() const { return mMoleculeName; }

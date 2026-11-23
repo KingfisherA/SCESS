@@ -8,7 +8,7 @@ namespace SCESS::Viewer {
     using namespace DH;
 
     CalculationLayer::CalculationLayer(const RenderTargetLayout &targetLayout) : Layer("Calculation Layer"),
-        mRenderer(targetLayout), mContext{mSession, mRenderer, mSurface} {
+        mRenderer(targetLayout), mContext{mSession, mRenderer, mSurface, mForceField} {
     }
 
     CalculationLayer::~CalculationLayer() = default;
@@ -75,6 +75,9 @@ namespace SCESS::Viewer {
             mSurface.Clear(mRenderer);
             mRenderer.SetMolecule(geometry);
         }
+        //The force field moves the atoms a little every frame while it relaxes them or one is dragged
+        if (std::shared_ptr<const Molecule> geometry = mForceField.Update(mSession))
+            mContext.UpdateGeometry(std::move(geometry));
         mSurface.Update(mRenderer);
 
         mMoleculePanel.Draw(mContext);

@@ -40,6 +40,8 @@ add_library(ViewerSCESSObjects OBJECT
   ${SCESS_SRC_DIR}/Viewer/Session/CalculationRecord.h
   ${SCESS_SRC_DIR}/Viewer/Session/CalculationSession.cpp
   ${SCESS_SRC_DIR}/Viewer/Session/CalculationSession.h
+  ${SCESS_SRC_DIR}/Viewer/Session/ForceFieldTool.cpp
+  ${SCESS_SRC_DIR}/Viewer/Session/ForceFieldTool.h
   ${SCESS_SRC_DIR}/Viewer/Session/Methods.cpp
   ${SCESS_SRC_DIR}/Viewer/Session/Methods.h
   ${SCESS_SRC_DIR}/Viewer/Isosurfaces/IsosurfaceConstants.cpp

@@ -47,6 +47,10 @@ namespace SCESS::Viewer {
 
         //Points the camera at the whole molecule
         void FrameMolecule();
+        //Starts or stops relaxing the geometry with the force field
+        void ToggleRelax();
+        //The atom drawn under a point of the viewport (nearest the camera), or -1; screen gets its centre
+        int PickAtom(const ImVec2 &origin, const ImVec2 &size, const ImVec2 &point, ImVec2 *screen = nullptr) const;
         void OpenXYZ();
         void ExportResults();
 
@@ -64,6 +68,9 @@ namespace SCESS::Viewer {
         bool mFirstRun = true;
         //Mouse button dragging in the viewport, or -1
         int mViewportDragButton = -1;
+        //An atom is being dragged (Alt + left drag), grabbed this far from its centre on the screen
+        bool mDraggingAtom = false;
+        ImVec2 mAtomGrabOffset{0.0f, 0.0f};
         bool mViewportHovered = false;
         //Errors of the menu actions, shown in the status bar
         std::string mStatusMessage;

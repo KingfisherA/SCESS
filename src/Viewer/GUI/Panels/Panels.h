@@ -12,6 +12,7 @@
 namespace SCESS::Viewer {
     class SceneRenderer;
     class OrbitalSurface;
+    class ForceFieldTool;
     //
     //
     //Window names; also used to build the default dock layout
@@ -44,6 +45,7 @@ namespace SCESS::Viewer {
         CalculationSession &session;
         SceneRenderer &renderer;
         OrbitalSurface &surface;
+        ForceFieldTool &forceField;
 
         //The record shown in the results details and the orbitals panel
         std::optional<uint32_t> selectedRecord;
@@ -64,6 +66,10 @@ namespace SCESS::Viewer {
 
         //Replaces the molecule shown and calculated on (no-op while a calculation runs)
         void SetMolecule(std::shared_ptr<const Molecule> molecule, const std::string &name);
+        //Moves the atoms of the molecule shown and calculated on, without moving the camera
+        void UpdateGeometry(std::shared_ptr<const Molecule> molecule);
+        //Goes back to the geometry before the force field moved the atoms
+        void RevertForceField();
         //Asks for an XYZ file and loads it; returns false (and sets error) if it could not be loaded
         bool OpenXYZ(std::string &error);
         bool LoadXYZ(const std::string &path, std::string &error);
@@ -77,6 +83,7 @@ namespace SCESS::Viewer {
         void Draw(ViewerContext &ctx);
 
     private:
+        void DrawForceField(ViewerContext &ctx);
         bool mGeometryInAngstrom = true;
         std::string mError;
     };

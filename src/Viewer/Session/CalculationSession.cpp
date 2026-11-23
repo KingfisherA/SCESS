@@ -1,5 +1,6 @@
 #include "CalculationSession.h"
 //
+#include <algorithm>
 #include <cmath>
 #include <fstream>
 #include <iomanip>
@@ -9,6 +10,7 @@
 #include "Quantum/CC/CC.h"
 #include "Quantum/CI/CI.h"
 #include "Quantum/DFT/DFT.h"
+#include "Quantum/ForceField/Minimiser.h"
 #include "Quantum/F12/F12.h"
 #include "Quantum/F12_QMC/F12_QMC.h"
 #include "Quantum/CC/DiracCC.h"
@@ -183,6 +185,20 @@ namespace SCESS::Viewer {
         mMolecule = std::move(molecule);
         mMoleculeName = std::move(name);
         mMoleculeVersion++;
+    }
+
+    void CalculationSession::UpdateGeometry(std::shared_ptr<const Molecule> molecule) {
+        if (IsRunning() || !molecule || molecule == mMolecule)
+            return;
+        //The basis set sizes depend only on the elements, so they still hold for the same atoms
+        const bool sameAtoms = mMolecule && mMolecule->GetNoAtoms() == molecule->GetNoAtoms() &&
+                               std::ranges::equal(mMolecule->GetAtoms(), molecule->GetAtoms(), {},
+                                                  &Atom::GetAtomSymbol, &Atom::GetAtomSymbol);
+        const bool basisSizesCurrent = mBasisSizesVersion == mMoleculeVersion;
+        mMolecule = std::move(molecule);
+        mMoleculeVersion++;
+        if (sameAtoms && basisSizesCurrent)
+            mBasisSizesVersion = mMoleculeVersion;
     }
 
     void CalculationSession::UpdateDefaultCABS() {
@@ -753,10 +769,29 @@ namespace SCESS::Viewer {
             mGeometryUpdate = std::make_shared<const Molecule>(molecule);
         };
 
+        //Start the quantum optimisation from the UFF minimum, which costs milliseconds and usually saves geometries
+        Molecule initial = start;
+        if (settings.preOptimiseUFF) {
+            try {
+                const ForceField::MinimiseResult relaxed = ForceField::MinimiseUFF(start, {}, &mConsole, &mThread);
+                if (mThread.ShouldStop())
+                    return;
+                initial = relaxed.geometry;
+                record.optimisation->forceFieldGeometry = std::make_shared<const Molecule>(initial);
+                record.optimisation->forceFieldIterations = relaxed.iterations;
+                record.optimisation->forceFieldConverged = relaxed.Converged();
+                mConsole << '\n';
+                std::lock_guard<std::mutex> lock(mGeometryMutex);
+                mGeometryUpdate = record.optimisation->forceFieldGeometry;
+            } catch (const std::exception &e) {
+                mConsole << "The UFF pre-optimisation was skipped: " << e.what() << "\n\n";
+            }
+        }
+
         Optimise::Settings optimiser;
         optimiser.criteria = Optimise::GetCriteria(settings.optConvergence);
         optimiser.maxIterations = settings.optMaxGeometries;
-        const Optimise::Result result = Optimise::GDIIS(start, Evaluate, optimiser, &mThread, &mConsole, OnStep);
+        const Optimise::Result result = Optimise::GDIIS(initial, Evaluate, optimiser, &mThread, &mConsole, OnStep);
 
         //The cached RHF solution is of some geometry of the optimisation but keyed by the starting molecule
         mRHFCache.reset();
@@ -778,7 +813,8 @@ namespace SCESS::Viewer {
         record.optimisation = std::move(summary);
 
         const std::string geometries = std::to_string(result.history.size()) + " geometries";
-        const char *gradients = analytic ? "analytic gradients" : "finite-difference gradients";
+        const std::string gradients = std::string(analytic ? "analytic gradients" : "finite-difference gradients") +
+                                      (record.optimisation->forceFieldGeometry ? ", from the UFF geometry" : "");
         switch (result.status) {
             case Optimise::Status::Converged:
                 record.message = "Geometry converged after " + geometries + " (GDIIS, " + gradients + ")";

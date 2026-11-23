@@ -86,6 +86,11 @@ namespace SCESS::Viewer {
         //One step per geometry evaluated, the last being the record's geometry
         std::vector<Optimise::Step> steps;
         std::shared_ptr<const Molecule> initialGeometry;
+        //Set when the geometry was first relaxed with the UFF force field: the geometry the quantum optimisation
+        //started from
+        std::shared_ptr<const Molecule> forceFieldGeometry;
+        int forceFieldIterations = 0;
+        bool forceFieldConverged = false;
     };
     //
     //One finished (or failed, or cancelled) calculation in the results history

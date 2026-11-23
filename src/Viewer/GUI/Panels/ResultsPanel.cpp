@@ -396,6 +396,9 @@ namespace SCESS::Viewer {
             ImGui::TextColored(opt.converged ? Theme::Colour::Success : Theme::Colour::Warning, "%s after %zu %s",
                                opt.converged ? "Converged" : "Not converged", opt.steps.size(),
                                opt.steps.size() == 1 ? "geometry" : "geometries");
+            if (opt.forceFieldGeometry)
+                ImGui::TextDisabled("Started from the UFF force field geometry (%s in %d iterations)",
+                                    opt.forceFieldConverged ? "converged" : "not converged", opt.forceFieldIterations);
             ImGui::TextUnformatted("E(final) - E(initial) =");
             ImGui::SameLine();
             Widgets::EnergyText("##optChange", opt.steps.back().energy - opt.steps.front().energy, "%.10f");
@@ -453,6 +456,14 @@ namespace SCESS::Viewer {
             if (ImGui::Button("Show initial geometry"))
                 ctx.SetMolecule(opt.initialGeometry, record.moleculeName);
             ImGui::EndDisabled();
+        }
+        if (opt.forceFieldGeometry && opt.forceFieldGeometry != ctx.session.GetMoleculePtr()) {
+            ImGui::SameLine();
+            ImGui::BeginDisabled(ctx.session.IsRunning());
+            if (ImGui::Button("Show UFF geometry"))
+                ctx.SetMolecule(opt.forceFieldGeometry, record.moleculeName);
+            ImGui::EndDisabled();
+            Widgets::ItemTooltip("The geometry the quantum optimisation started from, after the force field");
         }
         ImGui::Spacing();
     }
