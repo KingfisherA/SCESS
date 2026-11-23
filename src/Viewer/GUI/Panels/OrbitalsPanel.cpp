@@ -19,7 +19,28 @@ namespace SCESS::Viewer {
             return;
         bool regenerate = false;
 
-        Widgets::PropertyRow("Isovalue", "The surfaces are drawn where psi = +isovalue and -isovalue");
+        //Dirac-Hartree-Fock spinors are complex four component functions: choose what is plotted
+        const CalculationRecord *record = ctx.SelectedRecord();
+        if (record && record->orbitals && record->orbitals->spinors) {
+            Widgets::PropertyRow("Plot", "|psi| is the same for either spinor of a Kramers pair (and any mixture "
+                                 "of them). The real and imaginary parts of a component depend on the arbitrary "
+                                 "phase of the spinor.");
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            if (ImGui::BeginCombo("##spinorComponent", HF::SpinorComponentName(settings.spinorComponent))) {
+                for (int c = 0; c < HF::SPINOR_COMPONENT_COUNT; c++) {
+                    const auto component = (HF::SpinorComponent) c;
+                    if (ImGui::Selectable(HF::SpinorComponentName(component),
+                                          component == settings.spinorComponent)) {
+                        regenerate |= component != settings.spinorComponent;
+                        settings.spinorComponent = component;
+                    }
+                }
+                ImGui::EndCombo();
+            }
+        }
+
+        Widgets::PropertyRow("Isovalue", "The surfaces are drawn where psi = +isovalue and -isovalue (for a "
+                             "magnitude |psi|, where it equals the isovalue)");
         ImGui::SliderFloat("##isovalue", &settings.isovalue, 0.001f, 0.5f, "%.3f", ImGuiSliderFlags_Logarithmic);
         regenerate |= ImGui::IsItemDeactivatedAfterEdit();
 
@@ -119,6 +140,8 @@ namespace SCESS::Viewer {
             ImGui::EndTabBar();
         }
         const OrbitalSpin &spin = orbitals.spins[mSpinTab];
+        //DHF lists the positive energy spinors
+        const char *noun = orbitals.spinors ? "Spinor" : "MO";
         const int nOrbitals = (int) spin.energies.size();
         const int homo = (int) spin.Homo(), lumo = (int) spin.Lumo();
 
@@ -175,18 +198,18 @@ namespace SCESS::Viewer {
                 ImSpinner::SpinnerTwinBall("##spinner", ImGui::GetFontSize() * 0.4f, ImGui::GetFontSize() * 0.4f,
                                            2.0f, 4.0f, ImColor(Theme::Colour::Accent), ImSpinner::white, 3.0f, 1);
                 ImGui::SameLine();
-                ImGui::Text("Generating MO %d...", surface.GetOrbital() + 1);
+                ImGui::Text("Generating %s %d...", noun, surface.GetOrbital() + 1);
                 ImGui::SameLine();
                 if (ImGui::SmallButton("Cancel"))
                     surface.Cancel();
                 break;
             case OrbitalSurface::State::NoSurface:
-                ImGui::TextColored(Theme::Colour::Warning, "MO %d does not reach the isovalue inside the box",
-                                   surface.GetOrbital() + 1);
+                ImGui::TextColored(Theme::Colour::Warning, "%s %d does not reach the isovalue inside the box",
+                                   noun, surface.GetOrbital() + 1);
                 break;
             case OrbitalSurface::State::Ready:
                 if (showingThis)
-                    ImGui::TextColored(Theme::Colour::Success, "Showing MO %d (%zu triangles)", current + 1,
+                    ImGui::TextColored(Theme::Colour::Success, "Showing %s %d (%zu triangles)", noun, current + 1,
                                        surface.GetTriangleCount());
                 else
                     ImGui::TextDisabled("Showing an orbital of another result");
@@ -204,7 +227,7 @@ namespace SCESS::Viewer {
                                                ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_SizingStretchProp,
                               {0.0f, listHeight})) {
             ImGui::TableSetupScrollFreeze(0, 1);
-            ImGui::TableSetupColumn("MO", ImGuiTableColumnFlags_WidthFixed);
+            ImGui::TableSetupColumn(noun, ImGuiTableColumnFlags_WidthFixed);
             ImGui::TableSetupColumn("Energy / Eh");
             ImGui::TableSetupColumn("Occ.", ImGuiTableColumnFlags_WidthFixed);
             ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed);

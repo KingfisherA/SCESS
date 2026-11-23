@@ -17,6 +17,13 @@ namespace SCESS::Viewer {
                 Reference::KS_DFT, "Kohn-Sham DFT (Slater-X + VWN)", "KS-DFT",
                 "Kohn-Sham density functional theory with the LDA Slater exchange and VWN correlation functionals."
             },
+            ReferenceInfo{
+                Reference::DHF, "Dirac-Hartree-Fock (Kramers-unrestricted)", "DHF",
+                "Four-component relativistic Hartree-Fock with the Dirac-Coulomb Hamiltonian and a kinetically "
+                "balanced small component. Kramers-unrestricted, the relativistic analogue of UHF: every spinor is "
+                "occupied separately, so open shells (odd electron counts) are allowed. Uses libcint spinor "
+                "integrals."
+            },
         };
 
         constexpr std::array METHODS = {
@@ -62,6 +69,20 @@ namespace SCESS::Viewer {
                 Method::CCSD_QMC_MP2_F12, "CCSD-QMC[MP2-F12]", "Explicitly correlated (F12)",
                 "CCSD quantum Monte Carlo with the first-order T2' geminal operator (fixed amplitudes).", true, true
             },
+            MethodInfo{
+                Method::DC_MP2, "DC-MP2", "Relativistic (Dirac-Coulomb)",
+                "Second-order Møller-Plesset perturbation theory over the positive energy spinors of a "
+                "Dirac-Hartree-Fock reference (no-pair approximation)."
+            },
+            MethodInfo{
+                Method::DC_CCSD, "DC-CCSD", "Relativistic (Dirac-Coulomb)",
+                "Coupled cluster singles and doubles over the positive energy spinors of a Dirac-Hartree-Fock "
+                "reference, with complex amplitudes and DIIS."
+            },
+            MethodInfo{
+                Method::DC_CCSD_T, "DC-CCSD(T)", "Relativistic (Dirac-Coulomb)",
+                "DC-CCSD with the perturbative triples correction."
+            },
         };
     }
 
@@ -91,11 +112,24 @@ namespace SCESS::Viewer {
         return GetInfo(method).name;
     }
 
+    bool IsDiracCoulomb(Method method) {
+        return method == Method::DC_MP2 || method == Method::DC_CCSD || method == Method::DC_CCSD_T;
+    }
+
+    Reference RequiredReference(Method method) {
+        return IsDiracCoulomb(method) ? Reference::DHF : Reference::RHF;
+    }
+
+    Reference EffectiveReference(Reference chosen, Method method) {
+        return method == Method::None ? chosen : RequiredReference(method);
+    }
+
     bool IsCompatible(Reference reference, Method method, std::string *reason) {
-        if (method == Method::None || reference == Reference::RHF)
+        if (method == Method::None || reference == RequiredReference(method))
             return true;
         if (reason)
-            *reason = std::string(GetInfo(method).name) + " is built on a restricted Hartree-Fock reference";
+            *reason = std::string(GetInfo(method).name) + " is built on a " +
+                      GetInfo(RequiredReference(method)).name + " reference";
         return false;
     }
 

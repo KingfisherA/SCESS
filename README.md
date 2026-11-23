@@ -147,7 +147,9 @@ The viewer opens on water with its panels docked around the 3D view:
 - **Results**: every calculation of the session, with energy differences from a chosen baseline in hartree, kcal/mol,
   kJ/mol, eV or cm^-1, the energy components of the selected one and CSV export. Right click a value to copy it at full
   precision. An optimisation also lists its steps and can copy the optimised geometry as XYZ.
-- **Orbitals**: the molecular orbitals of the selected result (alpha and beta for UHF) and their isosurfaces.
+- **Orbitals**: the molecular orbitals of the selected result (alpha and beta for UHF) and their isosurfaces. For
+  Dirac-Hartree-Fock these are the positive energy spinors, plotted as |psi| (the same for either spinor of a
+  Kramers pair), |psi| of the small component, or the real and imaginary parts of the large component.
 - **Live Monitor**: the SCF, CC and CI convergence and the QMC energies and populations of the running calculation,
   reported by the methods through `Utilities/Progress.h`. An optimisation plots the energy, forces and steps of each
   geometry instead.

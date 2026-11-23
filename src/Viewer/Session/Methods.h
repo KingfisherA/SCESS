@@ -14,7 +14,8 @@ namespace SCESS::Viewer {
     enum class Reference : int {
         RHF = 0,
         UHF,
-        KS_DFT
+        KS_DFT,
+        DHF
     };
     //
     //The electron correlation method applied to the reference (None for an SCF calculation)
@@ -29,7 +30,11 @@ namespace SCESS::Viewer {
         MP2_F12_Fixed,
         MP2_F12_Opt,
         CCSD_F12b,
-        CCSD_QMC_MP2_F12
+        CCSD_QMC_MP2_F12,
+        //Dirac-Coulomb correlated methods on a DHF reference
+        DC_MP2,
+        DC_CCSD,
+        DC_CCSD_T
     };
     //
     struct ReferenceInfo {
@@ -59,6 +64,13 @@ namespace SCESS::Viewer {
     //
     //Display name of a calculation, e.g. "RHF", "CCSD(T)" or "CCSD-F12b"
     std::string CalculationName(Reference reference, Method method);
+    //
+    //The reference a correlated method is built on: DHF for the Dirac-Coulomb methods, RHF for the others
+    Reference RequiredReference(Method method);
+    //The reference that is run: the chosen one for an SCF calculation, otherwise the method's
+    Reference EffectiveReference(Reference chosen, Method method);
+    //Whether the method is one of the Dirac-Coulomb correlated methods
+    bool IsDiracCoulomb(Method method);
     //
     //Whether the method can be run on the reference; if not, why not
     bool IsCompatible(Reference reference, Method method, std::string *reason = nullptr);

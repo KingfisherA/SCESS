@@ -23,6 +23,14 @@ namespace SCESS::Viewer {
             ExampleMolecule{"Methane", &Molecule::GenerateMethaneMolecule},
             ExampleMolecule{"Carbon Monoxide", &Molecule::GenerateCOMolecule},
             ExampleMolecule{"Ethene", &Molecule::GenerateEtheneMolecule},
+            //Relativistic examples (Dirac-Hartree-Fock): noble gases and a heavy metal
+            ExampleMolecule{"Helium atom", &Molecule::GenerateHeliumAtom},
+            ExampleMolecule{"Neon atom", &Molecule::GenerateNeonAtom},
+            ExampleMolecule{"Argon atom", &Molecule::GenerateArgonAtom},
+            ExampleMolecule{"Krypton atom", &Molecule::GenerateKryptonAtom},
+            ExampleMolecule{"Xenon atom", &Molecule::GenerateXenonAtom},
+            ExampleMolecule{"Silver atom", &Molecule::GenerateSilverAtom},
+            ExampleMolecule{"Silver Hydride", &Molecule::GenerateSilverHydrideMolecule},
         };
     }
 

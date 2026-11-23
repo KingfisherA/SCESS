@@ -3,6 +3,7 @@
 #include <algorithm>
 //
 #include "Quantum/Basis/CGF.h"
+#include "Quantum/HF/DHF.h"
 #include "Viewer/Scene/SceneRenderer.h"
 
 namespace SCESS::Viewer {
@@ -25,7 +26,7 @@ namespace SCESS::Viewer {
     void OrbitalSurface::Show(std::shared_ptr<const OrbitalSet> orbitals, int spin, int orbital,
                               const glm::vec3 &centre, float radius) {
         if (!orbitals || spin < 0 || spin >= (int) orbitals->spins.size() || orbital < 0 ||
-            orbital >= (int) orbitals->spins[spin].coefficients.cols())
+            orbital >= (int) orbitals->spins[spin].energies.size())
             return;
 
         StopWorkers();
@@ -45,7 +46,9 @@ namespace SCESS::Viewer {
         const float halfWidth = mSettings.autoBox ? mMoleculeRadius + AUTO_BOX_MARGIN : mSettings.boxHalfWidth;
 
         StopWorkers();
-        if (mField && mFieldResolution == mSettings.resolution && halfWidth == mHalfWidth)
+        //A spinor's field depends on the component plotted
+        const bool sameComponent = !mOrbitals->spinors || mFieldComponent == mSettings.spinorComponent;
+        if (mField && mFieldResolution == mSettings.resolution && halfWidth == mHalfWidth && sameComponent)
             StartSurfaces();
         else
             StartField();
@@ -80,8 +83,16 @@ namespace SCESS::Viewer {
         //The sampling box is centred on the origin, so the orbital is sampled about the molecule's centre and the
         //surfaces moved back afterwards (see Update). The lambda keeps the orbitals (and their basis set, which
         //the wavefunction refers to) alive while the field is evaluated.
-        const OrbitalSpin &spin = mOrbitals->spins[mSpin];
-        auto psi = GenerateMolecularWavefunction<float>(spin.coefficients.col(mOrbital), mOrbitals->basis);
+        std::function<float(float, float, float)> psi;
+        if (mOrbitals->spinors) {
+            mFieldComponent = mSettings.spinorComponent;
+            psi = HF::SpinorEvaluator::Field(mOrbitals->spinors->evaluator,
+                                             mOrbitals->spinors->coefficients.col(mOrbital), mFieldComponent,
+                                             HF::SPEED_OF_LIGHT);
+        } else {
+            const OrbitalSpin &spin = mOrbitals->spins[mSpin];
+            psi = GenerateMolecularWavefunction<float>(spin.coefficients.col(mOrbital), mOrbitals->basis);
+        }
         mField = std::make_shared<ScalarField>();
         mField->Initilise((size_t) mFieldResolution,
                           [psi = std::move(psi), keepAlive = mOrbitals, c = mMoleculeCentre](

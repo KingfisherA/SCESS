@@ -117,9 +117,10 @@ namespace SCESS::Viewer {
                         settings.method = m.id;
                         mNote.clear();
                         if (!IsCompatible(settings.reference, m.id)) {
-                            mNote = std::string(m.name) + " is built on an RHF reference, so the reference was "
-                                    "set to RHF.";
-                            settings.reference = Reference::RHF;
+                            const Reference required = RequiredReference(m.id);
+                            mNote = std::string(m.name) + " is built on a " + GetInfo(required).shortName +
+                                    " reference, so the reference was set to " + GetInfo(required).shortName + ".";
+                            settings.reference = required;
                         }
                     }
                     Widgets::ItemTooltip(m.description);
@@ -173,6 +174,42 @@ namespace SCESS::Viewer {
                     ImGui::EndCombo();
                 }
             }
+
+            if (EffectiveReference(settings.reference, settings.method) == Reference::DHF) {
+                Widgets::PropertyRow("(SS|SS)", "Include the small component two electron integrals. Leaving "
+                                     "them out saves a third of the memory and changes heavy atom energies by a "
+                                     "small fraction of a hartree.");
+                ImGui::Checkbox("##ssss", &settings.dhfIncludeSSSS);
+
+                Widgets::PropertyRow("Nucleus", "A point charge, or the Gaussian charge distribution of Visscher "
+                                     "and Dyall (finite nucleus)");
+                constexpr const char *NUCLEI[] = {"Point charge", "Gaussian (finite)"};
+                if (ImGui::BeginCombo("##nucleus", NUCLEI[settings.dhfGaussianNucleus ? 1 : 0])) {
+                    for (int m = 0; m < 2; m++)
+                        if (ImGui::Selectable(NUCLEI[m], settings.dhfGaussianNucleus == (m == 1)))
+                            settings.dhfGaussianNucleus = m == 1;
+                    ImGui::EndCombo();
+                }
+
+                if (IsDiracCoulomb(settings.method)) {
+                    Widgets::PropertyRow("Frozen core", "Core electrons (one per spinor) left uncorrelated, e.g. 10 "
+                                         "for the 1s, 2s and 2p of argon");
+                    ImGui::InputInt("##frozen", &settings.dcFrozenCore, 2, 10);
+                    const Molecule *molecule = ctx.session.GetMolecule();
+                    settings.dcFrozenCore = std::clamp(settings.dcFrozenCore, 0,
+                                                       molecule ? std::max(0, (int) molecule->GetNoElectrons() - 1)
+                                                                : 0);
+
+                    Widgets::PropertyRow("Virtual cutoff", "Leave out the virtual spinors above this energy "
+                                         "(hartrees)");
+                    ImGui::Checkbox("##vcutOn", &settings.dcUseVirtualCutoff);
+                    ImGui::SameLine();
+                    ImGui::BeginDisabled(!settings.dcUseVirtualCutoff);
+                    ImGui::SetNextItemWidth(-FLT_MIN);
+                    ImGui::InputDouble("##vcut", &settings.dcVirtualCutoff, 1.0, 10.0, "%.2f Eh");
+                    ImGui::EndDisabled();
+                }
+            }
             Widgets::EndProperties();
         }
 
@@ -191,7 +228,7 @@ namespace SCESS::Viewer {
                     settings.scfMaxIterations = std::clamp(settings.scfMaxIterations, 1, 10000);
                 }
 
-                if (settings.method != Method::None && !method.isF12) {
+                if (settings.method != Method::None && !method.isF12 && !IsDiracCoulomb(settings.method)) {
                     Widgets::PropertyRow("Reuse SCF", "Skip the RHF calculation when the last one was for the same "
                                          "molecule, basis set and convergence");
                     ImGui::Checkbox("##reuse", &settings.reuseSCF);
@@ -247,7 +284,7 @@ namespace SCESS::Viewer {
 
         const std::vector<std::string> problems = session.Problems();
         if (const Molecule *molecule = session.GetMolecule()) {
-            const Reference reference = settings.method == Method::None ? settings.reference : Reference::RHF;
+            const Reference reference = EffectiveReference(settings.reference, settings.method);
             const std::string name = CalculationName(reference, settings.method);
             ImGui::Text("%s%s / %s on %s", settings.optimiseGeometry ? "Optimise " : "", name.c_str(),
                         settings.basis.c_str(), session.GetMoleculeName().c_str());

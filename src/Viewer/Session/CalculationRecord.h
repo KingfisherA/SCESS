@@ -12,6 +12,10 @@
 #include "Quantum/Optimise/GDIIS.h"
 #include "Viewer/Session/Methods.h"
 
+namespace SCESS::HF {
+    class SpinorEvaluator;
+}
+
 namespace SCESS::Viewer {
     //
     //
@@ -22,7 +26,7 @@ namespace SCESS::Viewer {
         Eigen::VectorXd energies;
         //Electrons in each orbital (0-2 for restricted orbitals, 0-1 for alpha or beta)
         Eigen::VectorXi occupation;
-        //One column of AO coefficients per orbital
+        //One column of AO coefficients per orbital (empty for the spinors of DHF, see SpinorOrbitals)
         Eigen::MatrixXd coefficients;
 
         //Index of the highest occupied orbital, or -1
@@ -40,10 +44,19 @@ namespace SCESS::Viewer {
         }
     };
     //
+    //The four component spinors of a Dirac-Hartree-Fock solution
+    struct SpinorOrbitals {
+        std::shared_ptr<const HF::SpinorEvaluator> evaluator;
+        //One column of four component coefficients per positive energy spinor, in the order of the OrbitalSpin
+        Eigen::MatrixXcd coefficients;
+    };
+    //
     //The orbitals of an SCF solution together with the basis set (and so geometry) they are expanded in
     struct OrbitalSet {
         std::vector<OrbitalSpin> spins;
         BasisSet basis;
+        //Set for DHF: the orbitals are then plotted from these
+        std::shared_ptr<const SpinorOrbitals> spinors;
     };
     //
     enum class RecordStatus {

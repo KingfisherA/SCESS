@@ -61,6 +61,14 @@ namespace SCESS::Viewer {
         //Until the user picks a CABS, it follows the recommended CABS of the orbital basis set
         bool cabsFollowsBasis = true;
         DFTGridRes dftGrid = DFTGridRes::Medium;
+        //Dirac-Hartree-Fock: include the (SS|SS) integrals, and the Gaussian (rather than point) nuclear model
+        bool dhfIncludeSSSS = true;
+        bool dhfGaussianNucleus = false;
+        //Dirac-Coulomb correlated methods: frozen core electrons (spinors), and whether to leave out the virtual
+        //spinors above dcVirtualCutoff (hartrees)
+        int dcFrozenCore = 0;
+        bool dcUseVirtualCutoff = false;
+        double dcVirtualCutoff = 10.0;
         //Reuse the last RHF solution (and its integrals) when it is for the same molecule and basis set
         bool reuseSCF = true;
         double scfConvergence = 1E-10;
@@ -117,6 +125,8 @@ namespace SCESS::Viewer {
         struct BasisSize {
             size_t functions = 0;
             size_t shells = 0;
+            //Spinor functions (per component) of Dirac-Hartree-Fock: 4l + 2 for every shell
+            size_t spinors = 0;
             std::string error;
         };
         [[nodiscard]] const BasisSize &GetBasisSize(const std::string &basis) const;

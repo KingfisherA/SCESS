@@ -3,6 +3,7 @@
 #include <memory>
 #include <glm/vec3.hpp>
 //
+#include "Quantum/HF/SpinorGrid.h"
 #include "Viewer/Isosurfaces/Isosurfaces.h"
 #include "Viewer/Session/CalculationRecord.h"
 
@@ -19,6 +20,8 @@ namespace SCESS::Viewer {
         bool autoBox = true;
         //Half the side of the sampling box in bohr, when not automatic
         float boxHalfWidth = 6.0f;
+        //What is plotted of a Dirac-Hartree-Fock spinor
+        HF::SpinorComponent spinorComponent = HF::SpinorComponent::Magnitude;
 
         static constexpr int MIN_RESOLUTION = 10;
         //The field is allocated as resolution^3 floats
@@ -81,6 +84,7 @@ namespace SCESS::Viewer {
         //The grid the field was evaluated on
         std::shared_ptr<ScalarField> mField;
         int mFieldResolution = 0;
+        HF::SpinorComponent mFieldComponent = HF::SpinorComponent::Magnitude;
         float mHalfWidth = 0.0f;
 
         TriSurf mPositive, mNegative;

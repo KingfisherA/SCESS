@@ -11,6 +11,9 @@
 #include "Quantum/DFT/DFT.h"
 #include "Quantum/F12/F12.h"
 #include "Quantum/F12_QMC/F12_QMC.h"
+#include "Quantum/CC/DiracCC.h"
+#include "Quantum/HF/DHF.h"
+#include "Quantum/HF/SpinorGrid.h"
 #include "Quantum/Optimise/Gradients.h"
 #include "Quantum/QMC/QMC.h"
 #include "Utilities/Progress.h"
@@ -203,8 +206,10 @@ namespace SCESS::Viewer {
                 try {
                     const auto shells = BasisLibrary::LoadShells(basis, mMolecule->GetAtomsLibInt());
                     it->second.shells = shells.size();
-                    for (const auto &shell: shells)
+                    for (const auto &shell: shells) {
                         it->second.functions += shell.size();
+                        it->second.spinors += 4 * shell.contr[0].l + 2;
+                    }
                 } catch (const std::exception &e) {
                     it->second.error = e.what();
                 }
@@ -220,7 +225,7 @@ namespace SCESS::Viewer {
         }
 
         const MethodInfo &method = GetInfo(mSettings.method);
-        const Reference reference = mSettings.method == Method::None ? mSettings.reference : Reference::RHF;
+        const Reference reference = EffectiveReference(mSettings.reference, mSettings.method);
 
         if (mSettings.basis.empty() || !BasisLibrary::Find(mSettings.basis))
             problems.emplace_back("Choose an orbital basis set.");
@@ -235,9 +240,23 @@ namespace SCESS::Viewer {
                 problems.push_back(mSettings.cabs + " cannot be used as the CABS: " + size.error);
         }
 
-        if (reference != Reference::UHF && mMolecule->GetNoElectrons() % 2 != 0)
+        //UHF and the Kramers-unrestricted DHF occupy each orbital (spinor) separately
+        if (reference != Reference::UHF && reference != Reference::DHF && mMolecule->GetNoElectrons() % 2 != 0)
             problems.push_back(std::string(GetInfo(reference).shortName) + " needs an even number of electrons (" +
                                std::to_string(mMolecule->GetNoElectrons()) + " here); use UHF instead.");
+
+        if (reference == Reference::DHF)
+            if (const BasisSize &size = GetBasisSize(mSettings.basis); size.error.empty()) {
+                const double bytes = HF::DiracIntegralBytes(size.spinors, mSettings.dhfIncludeSSSS);
+                if (bytes > HF::DiracIntegralMemoryLimit()) {
+                    std::ostringstream ss;
+                    ss << std::fixed << std::setprecision(1) << "The in-core DHF integrals would need "
+                            << bytes / 1e9 << " GB (" << size.spinors << " spinor functions), more than the "
+                            << HF::DiracIntegralMemoryLimit() / 1e9 << " GB limit (SCESS_DHF_MAX_GB). Choose a "
+                            "smaller basis set" << (mSettings.dhfIncludeSSSS ? " or leave out (SS|SS)." : ".");
+                    problems.push_back(ss.str());
+                }
+            }
 
         std::string reason;
         if (!IsCompatible(reference, mSettings.method, &reason))
@@ -253,7 +272,7 @@ namespace SCESS::Viewer {
         std::vector<std::string> warnings;
         if (!mMolecule)
             return warnings;
-        const Reference reference = mSettings.method == Method::None ? mSettings.reference : Reference::RHF;
+        const Reference reference = EffectiveReference(mSettings.reference, mSettings.method);
         if (mSettings.optimiseGeometry && !GetInfo(mSettings.method).isStochastic &&
             !HasAnalyticGradient(reference, mSettings.method)) {
             std::ostringstream ss;
@@ -262,6 +281,16 @@ namespace SCESS::Viewer {
                     "finite differences).";
             warnings.push_back(ss.str());
         }
+        if (reference == Reference::DHF)
+            if (const BasisSize &size = GetBasisSize(mSettings.basis); size.error.empty()) {
+                const double bytes = HF::DiracIntegralBytes(size.spinors, mSettings.dhfIncludeSSSS);
+                if (bytes > 2e9) {
+                    std::ostringstream ss;
+                    ss << std::fixed << std::setprecision(1) << "The in-core DHF integrals need " << bytes / 1e9
+                            << " GB of memory.";
+                    warnings.push_back(ss.str());
+                }
+            }
         if (mSettings.method != Method::FCI)
             return warnings;
         const BasisSize &size = GetBasisSize(mSettings.basis);
@@ -282,7 +311,7 @@ namespace SCESS::Viewer {
 
     bool CalculationSession::WillReuseSCF() const {
         return mSettings.reuseSCF && !mSettings.optimiseGeometry && mSettings.method != Method::None &&
-               !GetInfo(mSettings.method).isF12 &&
+               !GetInfo(mSettings.method).isF12 && !IsDiracCoulomb(mSettings.method) &&
                mRHFCacheKey && mRHFCacheKey->moleculeVersion == mMoleculeVersion &&
                mRHFCacheKey->basis == mSettings.basis && mRHFCacheKey->convergence == mSettings.scfConvergence;
     }
@@ -298,9 +327,8 @@ namespace SCESS::Viewer {
             return;
 
         CalculationSettings settings = mSettings;
-        //Correlated methods are all built on an RHF reference
-        if (settings.method != Method::None)
-            settings.reference = Reference::RHF;
+        //Correlated methods are built on an RHF reference, or DHF for the Dirac-Coulomb ones
+        settings.reference = EffectiveReference(settings.reference, settings.method);
         const MethodInfo &method = GetInfo(settings.method);
 
         CalculationRecord record;
@@ -461,6 +489,74 @@ namespace SCESS::Viewer {
                     MakeOrbitalSpin("Alpha", uhf.Ep_Alpha, uhf.Occ_Alpha, uhf.C_Alpha),
                     MakeOrbitalSpin("Beta", uhf.Ep_Beta, uhf.Occ_Beta, uhf.C_Beta)
                 });
+                return;
+            }
+            case Reference::DHF: {
+                HF::DHFOptions options;
+                options.includeSSSS = settings.dhfIncludeSSSS;
+                options.nuclearModel = settings.dhfGaussianNucleus
+                                           ? Integrals::LibCint::NuclearModel::Gaussian
+                                           : Integrals::LibCint::NuclearModel::Point;
+                options.convergeLimit = settings.scfConvergence;
+                options.maxIterations = (size_t) settings.scfMaxIterations;
+                const bool correlated = IsDiracCoulomb(settings.method);
+                HF::DiracInts ints;
+                const HF::DHF_Wfn dhf = HF::DHF(molecule, basis, options, &mThread, &mConsole,
+                                                correlated ? &ints : nullptr);
+                if (mThread.ShouldStop())
+                    return;
+                record.components.push_back({"E(DHF)", dhf.E_DHF});
+                record.total = record.referenceEnergy = dhf.E_DHF;
+                if (!dhf.converged)
+                    record.status = RecordStatus::NotConverged;
+
+                if (correlated) {
+                    DC::ActiveSpace active;
+                    active.frozenCore = (size_t) std::max(settings.dcFrozenCore, 0);
+                    if (settings.dcUseVirtualCutoff)
+                        active.virtualCutoff = settings.dcVirtualCutoff;
+                    const DC::SpinorIntegrals spinorInts = DC::MakeSpinorIntegrals(ints, dhf, active, &mThread,
+                                                                                   &mConsole);
+                    ints = {};
+                    if (mThread.ShouldStop())
+                        return;
+                    const double mp2 = DC::MP2(spinorInts);
+                    mConsole << std::setprecision(12) << "E(DC-MP2 correlation) = " << mp2 << " hartrees\n";
+                    if (settings.method == Method::DC_MP2) {
+                        record.components.push_back({"E(DC-MP2 correlation)", mp2});
+                        record.total = dhf.E_DHF + mp2;
+                    } else {
+                        const DC::CCSDResult cc = DC::CCSD(spinorInts, 1e-10, 100, &mThread, &mConsole);
+                        if (mThread.ShouldStop())
+                            return;
+                        record.components.push_back({"E(DC-CCSD correlation)", cc.E_CCSD});
+                        record.total = dhf.E_DHF + cc.E_CCSD;
+                        if (!cc.converged)
+                            record.status = RecordStatus::NotConverged;
+                        if (settings.method == Method::DC_CCSD_T) {
+                            const double triples = DC::TriplesCorrection(spinorInts, cc.t1, cc.t2, &mThread);
+                            if (mThread.ShouldStop())
+                                return;
+                            record.components.push_back({"E(DC-(T))", triples});
+                            *record.total += triples;
+                        }
+                    }
+                }
+
+                //Only the positive energy (electronic) spinors are listed and plotted
+                const Eigen::Index nPositive = dhf.energies.size() - dhf.nNegative;
+                OrbitalSpin spin;
+                spin.label = "Spinors";
+                spin.energies = dhf.energies.tail(nPositive);
+                spin.occupation = dhf.occupation.tail(nPositive);
+                auto spinors = std::make_shared<SpinorOrbitals>();
+                spinors->evaluator = std::make_shared<const HF::SpinorEvaluator>(dhf.basis);
+                spinors->coefficients = dhf.C.rightCols(nPositive);
+                auto set = std::make_shared<OrbitalSet>();
+                set->spins.push_back(std::move(spin));
+                set->basis = basis;
+                set->spinors = std::move(spinors);
+                record.orbitals = std::move(set);
                 return;
             }
             case Reference::RHF:
