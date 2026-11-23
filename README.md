@@ -41,6 +41,11 @@ viewer to explore the solutions. It is made up of:
     - analytic RHF and UHF gradients (libint2 first-derivative integrals)
     - central finite-difference gradients for every other deterministic method (6 energies per atom per geometry;
       not the stochastic QMC methods)
+- Relaxes geometries in milliseconds with the Universal Force Field (UFF, Rappé et al. 1992) for every element up to
+  xenon, to give the quantum optimisations a good starting point: bonds, bond orders, aromaticity and atom types are
+  perceived from the coordinates, and the energies reproduce RDKit's UFF (`Scripts/verification/uff_check.py`). It is
+  minimised by L-BFGS, live in the viewer (where atoms can be dragged while the rest relaxes) or before a GDIIS
+  optimisation (`--preopt`)
 
 # Building
 
@@ -130,6 +135,8 @@ can be moved anywhere and started from Finder. The bundle is ad-hoc signed.
 ./build/SCESS/SCESS DHF "Hydrogen Bromide.xyz" sto-3g               # any .xyz file, or one in Assets/Molecules
 ./build/SCESS/SCESS DC_CCSD_T Ar x2c-SVPall --frozen 10             # DC-CCSD(T) with the 1s2s2p frozen (also --vcut)
 ./build/SCESS/SCESS MP2 NH3 6-31G --opt --convergence tight         # loose, normal (default), tight or verytight
+./build/SCESS/SCESS MP2 rough.xyz sto-3g --opt --preopt             # relax with UFF first, then optimise with MP2
+./build/SCESS/SCESS test uff                                        # only the (fast) force field regression tests
 ```
 
 ## The viewer

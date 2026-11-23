@@ -17,6 +17,7 @@ Run everything from this directory, because `mp2f12_port.py` and `gamma_scan.py`
 | `mp2f12_port.py` | MP2-F12 port, Fock trace bug, independent B, optimised energies | §8 |
 | `ccsdf12b_check.py` | CCSD-F12b: PySCF RCCSD with the geminal couplings added to its amplitude update and energy | — |
 | `geomopt_check.py` | Reference SCF gradients and RHF/UHF/MP2 minima (PySCF gradients minimised with SciPy) for the gradient and GDIIS tests in `Tests.cpp`; needs `scipy` | — |
+| `uff_check.py` | UFF force field references from RDKit: energies at embedded geometries and at RDKit's minima for `RunForceFieldTests` in `Tests.cpp` (`SCESS test uff`); needs `rdkit` instead of PySCF, about a second | — |
 | `dhf_check.py` | Dirac-Hartree-Fock energies (PySCF `scf.DHF`, same libcint version) and H₂O spinor integral norms for the DHF tests in `Tests.cpp`. Slow: PySCF here runs on one core | — |
 | `dc_check.py` | DC-MP2, DC-CCSD and DC-CCSD(T) references: the DHF spinor integrals transformed in NumPy and solved with PySCF's `GCCSD` and `gccsd_t` (H₂O, Ar, open-shell Li). An argument runs only the matching cases, e.g. `Li` | — |
 | `gamma_scan.py` | Geminal-exponent scan against the MRCC value in `Tests.cpp` | §8.2 |
@@ -37,6 +38,7 @@ python3 mp2f12_port.py H2O          # ~3.5 min
 python3 gamma_scan.py               # ~30 s
 python3 ccsdf12b_check.py H2        # ~5 s; also H2O (a few minutes)
 python3 geomopt_check.py            # ~2 s
+python3 uff_check.py                # ~1 s, needs rdkit
 python3 dhf_check.py                # about an hour (Kr / cc-pVDZ dominates)
 python3 dc_check.py                 # a few minutes
 

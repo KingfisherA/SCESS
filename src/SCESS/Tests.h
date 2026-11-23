@@ -25,6 +25,9 @@ void TestTensorEinsum();
 // Run the deterministic methods against reference energies without user
 // interaction. Returns the number of failures.
 int RunRegressionTests();
+// The UFF force field and minimiser against RDKit (part of the regression
+// tests; "SCESS test uff" runs them alone). Returns the number of failures.
+int RunForceFieldTests();
 //
 //
 } // namespace SCESS::Tests

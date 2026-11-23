@@ -8,6 +8,7 @@
 #include "Tests.h"
 //
 #include "Quantum/Basis/BasisSet.h"
+#include "Quantum/ForceField/Minimiser.h"
 #include "Quantum/Integrals/IntegralsLibInt.h"
 #include "Quantum/Molecule.h"
 //
@@ -49,10 +50,11 @@ int main(int argc, char *argv[]) {
     boost::algorithm::trim(arg);
   }
 
-  // --profile and --opt may appear anywhere and take no value
+  // --profile, --opt and --preopt may appear anywhere and take no value
   if (std::erase(args, "--profile") > 0)
     Profile::SetEnabled(true);
   const bool optimise = std::erase(args, "--opt") > 0;
+  const bool preOptimise = std::erase(args, "--preopt") > 0;
   if (args.empty()) {
     PrintHelpDialog();
     return 0;
@@ -63,6 +65,11 @@ int main(int argc, char *argv[]) {
       fmt::print(fg(fmt::color::crimson),
                  "Required assets directory could not be located\n");
       return 1;
+    }
+    // "test uff" runs only the (fast) force field tests
+    if (args.size() > 1 && boost::algorithm::iequals(args[1], "uff")) {
+      const int failures = Tests::RunForceFieldTests();
+      return failures == 0 ? 0 : 1;
     }
     Integrals::LibInt::InitLibInt();
     const int failures = Tests::RunRegressionTests();
@@ -289,6 +296,10 @@ int main(int argc, char *argv[]) {
     fmt::print(fg(fmt::color::green), "geometry optimisation (GDIIS, {})\n",
                Optimise::ConvergenceName(convergence));
   }
+  if (preOptimise) {
+    fmt::print("    - Pre-optimisation = ");
+    fmt::print(fg(fmt::color::green), "UFF force field\n");
+  }
 
   Integrals::LibInt::InitLibInt();
 
@@ -384,6 +395,28 @@ int main(int argc, char *argv[]) {
   }
 
   fmt::print("\n\n");
+
+  // Relax the geometry with the UFF force field first, so the calculation (or
+  // the quantum optimisation) starts near a minimum
+  if (preOptimise) {
+    try {
+      const ForceField::MinimiseResult relaxed =
+          ForceField::MinimiseUFF(mol, {}, &std::cout);
+      Optimise::WriteXYZ(std::cout, relaxed.geometry,
+                         "UFF geometry (angstrom)");
+      std::cout << '\n' << std::flush;
+      if (!relaxed.Converged())
+        fmt::print(fg(fmt::color::orange),
+                   "The UFF relaxation did not converge; continuing from its "
+                   "last geometry\n\n");
+      mol = relaxed.geometry;
+    } catch (const std::exception &e) {
+      fmt::print(fg(fmt::color::crimson), "UFF pre-optimisation failed: {}\n",
+                 e.what());
+      Integrals::LibInt::CloseLibInt();
+      return 1;
+    }
+  }
 
   if (optimise) {
     const bool converged =
@@ -527,9 +560,16 @@ void PrintHelpDialog() {
       "    (e.g. cc-pVDZ-F12 -> cc-pVDZ-F12-OptRI, cc-pVDZ & aug-cc-pVDZ -> "
       "aug-cc-pVDZ-OptRI).\n"
       "\n");
+  fmt::print(fmt::emphasis::bold, "    Geometry\n");
+  fmt::print("        --opt    = Optimise the geometry (GDIIS) with the method "
+             "rather than calculate one energy\n"
+             "        --preopt = Relax the geometry with the UFF force field "
+             "first (milliseconds), e.g. to give\n"
+             "                   --opt a good starting point\n\n");
   fmt::print(fmt::emphasis::bold, "    Testing\n");
-  fmt::print("        SCESS test = Run the regression tests against reference "
-             "energies\n\n");
+  fmt::print("        SCESS test     = Run the regression tests against "
+             "reference energies\n"
+             "        SCESS test uff = Run only the (fast) force field tests\n\n");
   fmt::print("--- Available Molecules ---\n"
              "    - H2  = Hydrogen \n"
              "    - LiH = Lithium Hydride\n"
