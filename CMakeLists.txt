@@ -61,6 +61,27 @@ endif()
 # them with -I puts them first.
 set_property(TARGET Libint2::int-static PROPERTY SYSTEM OFF)
 message(STATUS "Using Libint2 ${Libint2_VERSION} from: ${Libint2_DIR}")
+
+# libcint provides the spinor integrals for Dirac-Hartree-Fock. Like Libint2 it comes only from its static build
+# (Scripts/Build_libcint.sh), never from a system install or the copy bundled with PySCF.
+set(SCESS_LIBCINT_ROOT "$ENV{HOME}/opt/libcint" CACHE PATH "libcint install prefix")
+unset(SCESS_LIBCINT_INCLUDE_DIR CACHE)
+unset(SCESS_LIBCINT_LIBRARY CACHE)
+find_path(SCESS_LIBCINT_INCLUDE_DIR cint.h NO_DEFAULT_PATH PATHS "${SCESS_LIBCINT_ROOT}/include")
+find_library(SCESS_LIBCINT_LIBRARY NAMES libcint.a NO_DEFAULT_PATH
+             PATHS "${SCESS_LIBCINT_ROOT}/lib" "${SCESS_LIBCINT_ROOT}/lib64")
+if(NOT SCESS_LIBCINT_INCLUDE_DIR OR NOT SCESS_LIBCINT_LIBRARY)
+  message(FATAL_ERROR "libcint was not found in ${SCESS_LIBCINT_ROOT}: build it with Scripts/Build_libcint.sh "
+                      "(or set SCESS_LIBCINT_ROOT to its install prefix)")
+endif()
+add_library(libcint::cint STATIC IMPORTED)
+set_target_properties(libcint::cint PROPERTIES
+  IMPORTED_LOCATION "${SCESS_LIBCINT_LIBRARY}"
+  INTERFACE_INCLUDE_DIRECTORIES "${SCESS_LIBCINT_INCLUDE_DIR}")
+if(NOT WIN32)
+  set_property(TARGET libcint::cint PROPERTY INTERFACE_LINK_LIBRARIES m)
+endif()
+message(STATUS "Using libcint from: ${SCESS_LIBCINT_LIBRARY}")
 find_package(Libxc CONFIG REQUIRED)
 find_package(LAPACK REQUIRED)
 find_library(LIB_LAPACKE lapacke REQUIRED)

@@ -41,6 +41,8 @@ add_library(QuantumSCESS SHARED
   "${SCESS_SRC_DIR}/Quantum/Integrals/IntegralsF12.h"
   "${SCESS_SRC_DIR}/Quantum/Integrals/IntegralsLibInt.cpp"
   "${SCESS_SRC_DIR}/Quantum/Integrals/IntegralsLibInt.h"
+  "${SCESS_SRC_DIR}/Quantum/Integrals/IntegralsLibCint.cpp"
+  "${SCESS_SRC_DIR}/Quantum/Integrals/IntegralsLibCint.h"
   "${SCESS_SRC_DIR}/Quantum/Integrals/IntegralTransforms.cpp"
   "${SCESS_SRC_DIR}/Quantum/Integrals/IntegralTransforms.h"
   "${SCESS_SRC_DIR}/Quantum/Molecule.cpp"
@@ -99,6 +101,7 @@ target_link_libraries(QuantumSCESS
     fmt::fmt
   PRIVATE
     DahliaTools
+    libcint::cint
     ${LIB_LAPACKE}
     ${LAPACK_LIBRARIES}
     $<$<PLATFORM_ID:Darwin>:$<LINK_LIBRARY:FRAMEWORK,Accelerate>>

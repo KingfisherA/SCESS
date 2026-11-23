@@ -54,6 +54,8 @@ You will also need:
 - CMake 3.24 or newer, Ninja and a C++20 compiler (Clang 18+ or Apple Clang)
 - Boost, fmt, LAPACK/LAPACKE, [Libxc](https://libxc.gitlab.io) and
   [Libint2](https://github.com/evaleev/libint) (built with C++ support and installed with its CMake package)
+- [libcint](https://github.com/sunqm/libcint) 6.1.3 as a static library: `Scripts/Build_libcint.sh` builds it into
+  `~/opt/libcint` (set `SCESS_LIBCINT_ROOT` for another prefix)
 - Dahlia's dependencies: `glslc` (from shaderc or the Vulkan SDK), GLFW, GLEW, GLM and FreeType, plus
   optionally the Vulkan SDK and [metal-cpp](https://developer.apple.com/metal/cpp/) (see Dahlia's README)
 - Linux only: GTK 3 (for the file dialogs)
@@ -64,7 +66,7 @@ On macOS, with Homebrew:
 brew install cmake ninja boost fmt lapack libxc shaderc glfw glew glm freetype
 ```
 
-On Debian/Ubuntu, `sudo Scripts/Get_Packages.sh` installs everything except Libint2.
+On Debian/Ubuntu, `sudo Scripts/Get_Packages.sh` installs everything except Libint2 and libcint.
 
 ## Configure and build
 SCESS always builds into `./build`:
@@ -217,7 +219,7 @@ Built as part of SCESS:
 - [nativefiledialog](https://github.com/mlabbe/nativefiledialog)
 - ImSpinner
 
-Installed separately: Boost, fmt, LAPACK/LAPACKE, Libxc, Libint2, GLFW, GLEW, GLM and FreeType.
+Installed separately: Boost, fmt, LAPACK/LAPACKE, Libxc, Libint2, libcint, GLFW, GLEW, GLM and FreeType.
 
 # Warnings
 - This software is missing references to some of the modified code it uses. This will be fixed soon.
