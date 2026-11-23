@@ -16,12 +16,18 @@ viewer to explore the solutions. It is made up of:
 
 # Features
 - Loads and displays XYZ molecule files
-- Draws isosurface plots of the SCF orbital solutions
+- Draws isosurface plots of the SCF orbital solutions (and of the four component spinors of Dirac-Hartree-Fock)
 - Calculates single-point energies with a variety of methods:
     - SCF methods:
         - RHF (with DIIS)
         - UHF (with DIIS)
         - Kohn-Sham DFT
+        - Four component Dirac-Hartree-Fock (Dirac-Coulomb Hamiltonian, restricted kinetic balance), with optional
+          (SS|SS) integrals and a point or Gaussian (Visscher-Dyall) nucleus. It is Kramers-unrestricted, the
+          relativistic analogue of UHF, so open shells are allowed (`DHF`, or `UDHF`/`DUHF`, on the command line).
+          The spinor integrals come from [libcint](https://github.com/sunqm/libcint) and are held in memory
+    - Relativistic correlation methods on the DHF reference, over the positive energy spinors (no-pair
+      approximation): DC-MP2, DC-CCSD and DC-CCSD(T), with an optional frozen core and virtual energy cutoff
     - Correlation methods:
         - MP2 and MP2-F12 (fixed and optimised amplitudes)
         - Full-CI and truncated CI (Davidson diagonalisation; string-driven Hamiltonian products for full CI)
@@ -120,13 +126,17 @@ can be moved anywhere and started from Finder. The bundle is ad-hoc signed.
 ./build/SCESS/SCESS CCSD_T NH3 aug-cc-pVTZ --profile               # prints the time of each stage and the peak memory
 ./build/SCESS/SCESS CCQMC H2O sto-3g --seed 42                      # reproducible QMC
 ./build/SCESS/SCESS RHF H2O cc-pVDZ --opt                           # GDIIS geometry optimisation
+./build/SCESS/SCESS DHF Xe x2c-SVPall --nucleus gaussian            # Dirac-Hartree-Fock (also --ssss off)
+./build/SCESS/SCESS DHF "Hydrogen Bromide.xyz" sto-3g               # any .xyz file, or one in Assets/Molecules
+./build/SCESS/SCESS DC_CCSD_T Ar x2c-SVPall --frozen 10             # DC-CCSD(T) with the 1s2s2p frozen (also --vcut)
 ./build/SCESS/SCESS MP2 NH3 6-31G --opt --convergence tight         # loose, normal (default), tight or verytight
 ```
 
 ## The viewer
 The viewer opens on water with its panels docked around the 3D view:
 
-- **Molecule**: choose an example, a file in `Assets/Molecules` or any XYZ file (File > Open XYZ..., coordinates in
+- **Molecule**: choose an example (including the noble gas atoms He–Xe, the silver atom and silver hydride for
+  Dirac-Hartree-Fock), a file in `Assets/Molecules` or any XYZ file (File > Open XYZ..., coordinates in
   angstrom). Shows the formula, electron count, nuclear repulsion, the number of basis functions in the chosen basis
   set and the geometry, and sets how the molecule is drawn.
 - **Calculation**: the method, its reference, the basis set (searchable) and, for the F12 methods, the CABS. Problems
@@ -166,11 +176,18 @@ case-insensitive, and `6-31G*`-style names are accepted for the `6-31G(d)`-style
 |-------------|----------------------------------------------------------------------------|
 | `Pople`     | STO-3G, 3-21G, 6-21G, 6-31G, 6-31G(d), 6-31G(d,p), 6-31+G(d), 6-311G(d,p), 6-311+G(d,p) |
 | `Dunning`   | cc-pVXZ (X = D, T, Q, 5), aug-cc-pVXZ (X = D, T, Q)                        |
-| `Karlsruhe` | def2-SVP, def2-SVPD, def2-TZVP, def2-TZVPP, def2-TZVPD, def2-QZVP, def2-QZVPD |
+| `Karlsruhe` | def2-SVP, def2-SVPD, def2-TZVP, def2-TZVPP, def2-TZVPD, def2-QZVP, def2-QZVPD, x2c-SVPall (H–Xe) |
 | `F12`       | cc-pVXZ-F12 (X = D, T, Q)                                                  |
 | `CABS`      | cc-pVXZ-F12-OptRI and aug-cc-pVXZ-OptRI (X = D, T, Q)                      |
 
-The new sets cover H–Kr where the family defines them (no ECPs are used). F12 methods need a complementary auxiliary
+The new sets cover H–Kr where the family defines them (no ECPs are used). Beyond Kr the def2 sets need ECPs, which
+SCESS ignores, so use STO-3G or the all-electron x2c-SVPall (H–Xe) there.
+
+Dirac-Hartree-Fock builds its small component basis from the large component (kinetic balance), so a contracted
+basis set contracts the small component too. For heavy atoms the energy then lies below the basis set limit (Xe /
+x2c-SVPall is about 90 hartrees below the numerical Dirac-Hartree-Fock energy, exactly as in PySCF); uncontracted
+basis sets avoid this but quickly outgrow the in-core integrals, which need 3 x 16 n^4 bytes for n spinor functions
+(16 GB at most, or `SCESS_DHF_MAX_GB`). F12 methods need a complementary auxiliary
 basis set: pass `--CABS` to the command line driver, or choose one in the viewer when an F12 method is selected. By
 default the matching OptRI set is used (`cc-pVXZ-F12` → `cc-pVXZ-F12-OptRI`, `cc-pVXZ` and `aug-cc-pVXZ` →
 `aug-cc-pVXZ-OptRI`). Any basis set can be used as the CABS; the OBS is projected out of the union of the two.

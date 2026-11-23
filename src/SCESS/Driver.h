@@ -2,6 +2,8 @@
 #include <cstdint>
 #include <optional>
 //
+#include "Quantum/CC/DiracCC.h"
+#include "Quantum/HF/DHF.h"
 #include "Quantum/Optimise/GDIIS.h"
 
 namespace SCESS {
@@ -14,6 +16,7 @@ namespace SCESS::Driver {
     enum class Method : int {
         RHF,
         UHF,
+        DHF,
         DFT,
         MP2,
         CCSD,
@@ -24,8 +27,14 @@ namespace SCESS::Driver {
         MP2_F12_Fixed,
         MP2_F12_Opt,
         CCSD_F12b,
-        CCSD_QMC_MP2_F12
+        CCSD_QMC_MP2_F12,
+        //Dirac-Coulomb correlated methods on a DHF reference
+        DC_MP2,
+        DC_CCSD,
+        DC_CCSD_T
     };
+    //
+    bool IsDiracCoulomb(Method method);
     //
     //Whether the method's energy is stochastic (QMC), and so cannot be differentiated to optimise a geometry
     bool IsStochastic(Method method);
@@ -36,13 +45,15 @@ namespace SCESS::Driver {
 
     //GDIIS geometry optimisation of the molecule with any deterministic method. RHF and UHF use analytic gradients,
     //the other methods finite differences (6 energies per atom per geometry). Prints the optimised geometry.
-    //Returns false if the optimisation failed or did not converge.
+    //Returns false if the optimisation failed or did not converge. dhfOptions only applies to DHF.
     bool OptimiseGeometry(Method method,
                           const char *basisSetName,
                           const char *cabsName,
                           const Molecule &mol,
                           const char *moleculeName = nullptr,
-                          Optimise::Convergence convergence = Optimise::Convergence::Normal);
+                          Optimise::Convergence convergence = Optimise::Convergence::Normal,
+                          const HF::DHFOptions &dhfOptions = {},
+                          const DC::ActiveSpace &active = {});
 
     // -- Self-consistent field theories --
 
@@ -52,6 +63,13 @@ namespace SCESS::Driver {
     void RHF(const char *basisSetName, const Molecule& mol, const char *moleculeName = nullptr);
     //Unrestricted Hartree-Fock driver
     void UHF(const char *basisSetName, const Molecule& mol, const char *moleculeName = nullptr);
+    //Four component Dirac-Hartree-Fock (Dirac-Coulomb) driver
+    void DHF(const char *basisSetName, const Molecule& mol, const char *moleculeName = nullptr,
+             const HF::DHFOptions &options = {});
+    //DC-MP2, DC-CCSD and DC-CCSD(T) driver (method is one of these)
+    void DiracCoulombCorrelated(Method method, const char *basisSetName, const Molecule &mol,
+                                const char *moleculeName = nullptr, const HF::DHFOptions &options = {},
+                                const DC::ActiveSpace &active = {});
 
 
     // -- Moller-Plesset perturbation theory --

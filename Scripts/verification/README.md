@@ -17,6 +17,8 @@ Run everything from this directory, because `mp2f12_port.py` and `gamma_scan.py`
 | `mp2f12_port.py` | MP2-F12 port, Fock trace bug, independent B, optimised energies | §8 |
 | `ccsdf12b_check.py` | CCSD-F12b: PySCF RCCSD with the geminal couplings added to its amplitude update and energy | — |
 | `geomopt_check.py` | Reference SCF gradients and RHF/UHF/MP2 minima (PySCF gradients minimised with SciPy) for the gradient and GDIIS tests in `Tests.cpp`; needs `scipy` | — |
+| `dhf_check.py` | Dirac-Hartree-Fock energies (PySCF `scf.DHF`, same libcint version) and H₂O spinor integral norms for the DHF tests in `Tests.cpp`. Slow: PySCF here runs on one core | — |
+| `dc_check.py` | DC-MP2, DC-CCSD and DC-CCSD(T) references: the DHF spinor integrals transformed in NumPy and solved with PySCF's `GCCSD` and `gccsd_t` (H₂O, Ar, open-shell Li). An argument runs only the matching cases, e.g. `Li` | — |
 | `gamma_scan.py` | Geminal-exponent scan against the MRCC value in `Tests.cpp` | §8.2 |
 | `einsum_trace.cpp` | `Einsum` with a repeated index sums over both positions instead of taking the trace | §8.2 |
 | `selfjoin.cpp` | `DH::Thread::MarkAsFinished()` self-join aborts the process | §2.2 |
@@ -35,6 +37,8 @@ python3 mp2f12_port.py H2O          # ~3.5 min
 python3 gamma_scan.py               # ~30 s
 python3 ccsdf12b_check.py H2        # ~5 s; also H2O (a few minutes)
 python3 geomopt_check.py            # ~2 s
+python3 dhf_check.py                # about an hour (Kr / cc-pVDZ dominates)
+python3 dc_check.py                 # a few minutes
 
 c++ -std=c++20 -I../../src -I../../Libraries/Eigen einsum_trace.cpp -o einsum_trace && ./einsum_trace
 c++ -std=c++20 -I../../../Dahlia/src -DDH_API= selfjoin.cpp -o selfjoin && ./selfjoin

@@ -257,6 +257,20 @@ namespace SCESS
         return methane;
     }
     //
+    Molecule Molecule::GenerateAtom(const std::string &symbol)
+    {
+        return Molecule({Atom(symbol, Eigen::Vector3d::Zero())});
+    }
+    //
+    Molecule Molecule::GenerateSilverHydrideMolecule()
+    {
+        //Experimental equilibrium bond length (NIST CCCBDB), 1.618 angstrom
+        Molecule agh({Atom("Ag", Eigen::Vector3d::Zero()),
+                      Atom("H", Eigen::Vector3d(0.0, 0.0, 1.618) * ANGSTROM_2_BOHR)});
+        agh.ConstructBonding();
+        return agh;
+    }
+    //
     Molecule Molecule::GenerateEtheneMolecule()
     {
         Atom C1(

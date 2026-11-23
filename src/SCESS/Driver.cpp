@@ -83,6 +83,100 @@ namespace SCESS::Driver {
         fmt::print("  E(UHF) = {} hartrees\n", uhfWfn.E_HF);
     }
     //
+    void DHF(const char *basisSetName, const Molecule &mol, const char *moleculeName,
+             const HF::DHFOptions &options) {
+        fmt::print(fmt::emphasis::bold, "--- Performing Dirac-Hartree-Fock calculation on {} ---\n",
+                   moleculeName ? moleculeName : "unknown");
+
+        BasisSet basisSet(basisSetName, mol);
+
+        std::stringstream console;
+        const HF::DHF_Wfn dhfWfn = HF::DHF(mol, basisSet, options, nullptr, &console);
+        fmt::print("{}\n", console.str());
+
+        fmt::print("\n\n--- Dirac-Hartree-Fock Single Point Energy ---\n");
+        fmt::print("  Molecule = {}\n", moleculeName ? moleculeName : "unknown");
+        fmt::print("  Hamiltonian = Dirac-Coulomb{}, {} nucleus\n", options.includeSSSS ? "" : " without (SS|SS)",
+                   options.nuclearModel == Integrals::LibCint::NuclearModel::Gaussian ? "Gaussian" : "point");
+        fmt::print("  E(DHF) = {} hartrees\n", dhfWfn.E_DHF);
+        if (!dhfWfn.converged)
+            fmt::print(fg(fmt::color::crimson), "  The DHF calculation did not converge\n");
+    }
+    //
+    bool IsDiracCoulomb(Method method) {
+        return method == Method::DC_MP2 || method == Method::DC_CCSD || method == Method::DC_CCSD_T;
+    }
+    //
+    namespace {
+        //The DC correlated energy components: E(DHF), then the correlation energies. Nothing if an iterative step
+        //did not converge.
+        struct DCEnergies {
+            double dhf = 0.0, mp2 = 0.0, ccsd = 0.0, triples = 0.0;
+            bool converged = true;
+        };
+
+        DCEnergies RunDiracCoulomb(Method method, const BasisSet &basisSet, const Molecule &mol,
+                                   const HF::DHFOptions &options, const DC::ActiveSpace &active,
+                                   double ccConvergence, std::stringstream &console) {
+            HF::DiracInts ints;
+            const HF::DHF_Wfn dhf = HF::DHF(mol, basisSet, options, nullptr, &console, &ints);
+            DCEnergies e;
+            e.dhf = dhf.E_DHF;
+            e.converged = dhf.converged;
+            const DC::SpinorIntegrals spinorInts = DC::MakeSpinorIntegrals(ints, dhf, active, nullptr, &console);
+            //The four component AO integrals are no longer needed
+            ints = {};
+            e.mp2 = DC::MP2(spinorInts);
+            console << fmt::format("E(DC-MP2 correlation) = {:.12f}\n", e.mp2);
+            if (method == Method::DC_MP2)
+                return e;
+            const DC::CCSDResult cc = DC::CCSD(spinorInts, ccConvergence, 100, nullptr, &console);
+            e.ccsd = cc.E_CCSD;
+            e.converged &= cc.converged;
+            if (method == Method::DC_CCSD_T) {
+                e.triples = DC::TriplesCorrection(spinorInts, cc.t1, cc.t2);
+                console << fmt::format("E(DC-(T)) = {:.12f}\n", e.triples);
+            }
+            return e;
+        }
+    }
+    //
+    void DiracCoulombCorrelated(Method method, const char *basisSetName, const Molecule &mol,
+                                const char *moleculeName, const HF::DHFOptions &options,
+                                const DC::ActiveSpace &active) {
+        const char *name = method == Method::DC_MP2 ? "DC-MP2" : method == Method::DC_CCSD ? "DC-CCSD" : "DC-CCSD(T)";
+        fmt::print(fmt::emphasis::bold, "--- Performing {} calculation on {} ---\n", name,
+                   moleculeName ? moleculeName : "unknown");
+
+        BasisSet basisSet(basisSetName, mol);
+        std::stringstream console;
+        const DCEnergies e = RunDiracCoulomb(method, basisSet, mol, options, active, 1e-10, console);
+        fmt::print("{}\n", console.str());
+
+        fmt::print("\n\n--- {} Single Point Energy ---\n", name);
+        fmt::print("  Molecule = {}\n", moleculeName ? moleculeName : "unknown");
+        fmt::print("  Hamiltonian = Dirac-Coulomb{}, {} nucleus\n", options.includeSSSS ? "" : " without (SS|SS)",
+                   options.nuclearModel == Integrals::LibCint::NuclearModel::Gaussian ? "Gaussian" : "point");
+        if (active.frozenCore > 0)
+            fmt::print("  Frozen core = {} spinors\n", active.frozenCore);
+        if (std::isfinite(active.virtualCutoff))
+            fmt::print("  Virtual cutoff = {} hartrees\n", active.virtualCutoff);
+        fmt::print("  E(DHF) = {:.12f} hartrees\n", e.dhf);
+        fmt::print("  E(DC-MP2 correlation) = {:.12f} hartrees\n", e.mp2);
+        double total = e.dhf + e.mp2;
+        if (method != Method::DC_MP2) {
+            fmt::print("  E(DC-CCSD correlation) = {:.12f} hartrees\n", e.ccsd);
+            total = e.dhf + e.ccsd;
+        }
+        if (method == Method::DC_CCSD_T) {
+            fmt::print("  E(DC-(T)) = {:.12f} hartrees\n", e.triples);
+            total += e.triples;
+        }
+        fmt::print("  E({}) = {:.12f} hartrees\n", name, total);
+        if (!e.converged)
+            fmt::print(fg(fmt::color::crimson), "  The calculation did not converge\n");
+    }
+    //
     //
 #pragma endregion
     //
@@ -395,7 +489,8 @@ namespace SCESS::Driver {
         //The total energy of a geometry with any deterministic method, or nothing if it did not converge. The
         //method's output goes to console.
         std::optional<double> Energy(Method method, const char *basisSetName, const char *cabsName,
-                                     const Molecule &mol, std::stringstream &console) {
+                                     const Molecule &mol, std::stringstream &console,
+                                     const HF::DHFOptions &dhfOptions, const DC::ActiveSpace &active) {
             if (IsStochastic(method))
                 throw std::invalid_argument("A stochastic method has no well-defined geometry gradient");
 
@@ -422,6 +517,24 @@ namespace SCESS::Driver {
             }
 
             const BasisSet basisSet(basisSetName, mol);
+            if (IsDiracCoulomb(method)) {
+                HF::DHFOptions options = dhfOptions;
+                options.convergeLimit = OPT_SCF_CONVERGENCE;
+                options.maxIterations = OPT_SCF_MAX_ITERATIONS;
+                const DCEnergies e = RunDiracCoulomb(method, basisSet, mol, options, active, 1e-10, console);
+                if (!e.converged)
+                    return std::nullopt;
+                return e.dhf + (method == Method::DC_MP2 ? e.mp2 : e.ccsd + e.triples);
+            }
+            if (method == Method::DHF) {
+                HF::DHFOptions options = dhfOptions;
+                options.convergeLimit = OPT_SCF_CONVERGENCE;
+                options.maxIterations = OPT_SCF_MAX_ITERATIONS;
+                const HF::DHF_Wfn dhf = HF::DHF(mol, basisSet, options, nullptr, &console);
+                if (!dhf.converged)
+                    return std::nullopt;
+                return dhf.E_DHF;
+            }
             if (method == Method::DFT)
                 return DFT::KS_DFT(mol, basisSet, Quadrature::MolGrid::MEDIUM_RES, nullptr, &console).E_KS;
             if (method == Method::UHF)
@@ -458,7 +571,8 @@ namespace SCESS::Driver {
     }
     //
     bool OptimiseGeometry(Method method, const char *basisSetName, const char *cabsName, const Molecule &mol,
-                          const char *moleculeName, Optimise::Convergence convergence) {
+                          const char *moleculeName, Optimise::Convergence convergence,
+                          const HF::DHFOptions &dhfOptions, const DC::ActiveSpace &active) {
         fmt::print(fmt::emphasis::bold, "--- Optimising the geometry of {} ---\n",
                    moleculeName ? moleculeName : "unknown");
         if (IsStochastic(method)) {
@@ -492,7 +606,7 @@ namespace SCESS::Driver {
 
             auto E = [&](const Molecule &g) {
                 console.str("");
-                return Energy(method, basisSetName, cabsName, g, console);
+                return Energy(method, basisSetName, cabsName, g, console, dhfOptions, active);
             };
             const std::optional<double> energy = E(m);
             if (!energy)

@@ -5,6 +5,8 @@ SCESS [method] [molecule] [basis set] [additional options]
         - RHF = Restricted Hartree-Fock
         - UHF = Unrestricted Hartree-Fock
         - DFT = Kohn-Sham DFT (VWM + Slater-X)
+        - DHF = Four component Dirac-Hartree-Fock (Dirac-Coulomb, kinetically balanced)
+              Kramers-unrestricted, the relativistic UHF: open shells are allowed (also UDHF or DUHF)
     
     MP:
         - MP2 = Moller-Plesset Second Order 
@@ -38,11 +40,16 @@ Note!
     - LiH = Lithium Hydride
     - H2O = Water
     - NH3 = Ammonia
+    Relativistic examples for DHF (all-electron basis sets: STO-3G or x2c-SVPall beyond Kr)
+    - He, Ne, Ar, Kr, Xe = Noble gas atoms
+    - Ag  = Silver atom (odd electron count)
+    - AgH = Silver Hydride
+    - Any .xyz file (in Angstrom), given as a path or the name of a file in Assets/Molecules
 
 --- Available Basis Sets ---
     Pople:     STO-3G, 3-21G, 6-21G, 6-31G, 6-31G(d), 6-31G(d,p), 6-31+G(d), 6-311G(d,p), 6-311+G(d,p)
     Dunning:   cc-pVDZ, cc-pVTZ, cc-pVQZ, cc-pV5Z, aug-cc-pVDZ, aug-cc-pVTZ, aug-cc-pVQZ
-    Karlsruhe: def2-SVP, def2-SVPD, def2-TZVP, def2-TZVPP, def2-TZVPD, def2-QZVP, def2-QZVPD
+    Karlsruhe: def2-SVP, def2-SVPD, def2-TZVP, def2-TZVPP, def2-TZVPD, def2-QZVP, def2-QZVPD, x2c-SVPall
     F12:       cc-pVDZ-F12, cc-pVTZ-F12, cc-pVQZ-F12
     CABS:      cc-pVDZ-F12-OptRI, cc-pVTZ-F12-OptRI, cc-pVQZ-F12-OptRI,
                aug-cc-pVDZ-OptRI, aug-cc-pVTZ-OptRI, aug-cc-pVQZ-OptRI
@@ -50,5 +57,10 @@ Note!
 
 --- Additional Options ---
     --CABS = Sets the complementary auxiliary basis set for a F12 theory. Can be set to any of the available basis sets
-
-
+    --seed = Seeds the random numbers of a QMC method (the result is then the same on any number of threads)
+    --profile = Prints the wall time of each stage of the calculation and the peak memory at the end
+    --opt = Optimises the geometry with GDIIS instead of a single-point energy. RHF and UHF use analytic gradients,
+            the other methods central finite differences (not QMC)
+    --convergence = Convergence of --opt: loose, normal (default), tight or verytight
+    --nucleus = DHF nuclear model: point (default) or gaussian (Visscher-Dyall)
+    --ssss = DHF (SS|SS) integrals: on (default) or off

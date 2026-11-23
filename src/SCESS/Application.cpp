@@ -11,7 +11,9 @@
 #include "Quantum/Integrals/IntegralsLibInt.h"
 #include "Quantum/Molecule.h"
 //
+#include <boost/algorithm/string/predicate.hpp>
 #include <boost/algorithm/string/trim.hpp>
+#include <boost/filesystem.hpp>
 
 #include "Resources/AssetFolder.h"
 #include "Utilities/Profiler.h"
@@ -86,10 +88,20 @@ int main(int argc, char *argv[]) {
 
   using MethodEnum = Driver::Method;
   MethodEnum selectedMethod;
-  enum class MoleculeEnum : int { H2, LiH, NH3, H2O } selectedMol;
+  // XYZ means the molecule is read from a .xyz file
+  enum class MoleculeEnum : int {
+    H2, LiH, NH3, H2O, He, Ne, Ar, Kr, Xe, Ag, AgH, XYZ
+  } selectedMol;
   std::unordered_map<std::string, MethodEnum> methodMap = {
       {"rhf", MethodEnum::RHF},
       {"uhf", MethodEnum::UHF},
+      {"dhf", MethodEnum::DHF},
+      // DHF is Kramers-unrestricted: the relativistic analogue of UHF
+      {"udhf", MethodEnum::DHF},
+      {"duhf", MethodEnum::DHF},
+      {"dc_mp2", MethodEnum::DC_MP2},
+      {"dc_ccsd", MethodEnum::DC_CCSD},
+      {"dc_ccsd_t", MethodEnum::DC_CCSD_T},
       {"dft", MethodEnum::DFT},
       {"mp2", MethodEnum::MP2},
       {"ccsd", MethodEnum::CCSD},
@@ -106,9 +118,16 @@ int main(int argc, char *argv[]) {
       {"LiH", MoleculeEnum::LiH},
       {"NH3", MoleculeEnum::NH3},
       {"H2O", MoleculeEnum::H2O},
+      {"He", MoleculeEnum::He},
+      {"Ne", MoleculeEnum::Ne},
+      {"Ar", MoleculeEnum::Ar},
+      {"Kr", MoleculeEnum::Kr},
+      {"Xe", MoleculeEnum::Xe},
+      {"Ag", MoleculeEnum::Ag},
+      {"AgH", MoleculeEnum::AgH},
   };
-  std::unordered_set<std::string> allowableAdditionalOps = {"CABS", "seed",
-                                                            "convergence"};
+  std::unordered_set<std::string> allowableAdditionalOps = {
+      "CABS", "seed", "convergence", "nucleus", "ssss", "frozen", "vcut"};
   std::unordered_map<std::string, std::string> options;
 
   fmt::print(fmt::emphasis::bold, "\n\n--- Selected Launch Options ---\n");
@@ -124,13 +143,28 @@ int main(int argc, char *argv[]) {
   fmt::print("    - Method = ");
   fmt::print(fg(fmt::color::green), "{}\n", methodStr);
 
+  // A built-in molecule, or a .xyz file (as given, or in Assets/Molecules)
   auto &moleculeStr = args[1];
-  if (!moleculeMap.contains(moleculeStr)) {
-    fmt::print(fg(fmt::color::red), "{} is not an avaliable molecule",
+  boost::filesystem::path xyzPath;
+  if (moleculeMap.contains(moleculeStr))
+    selectedMol = moleculeMap.at(moleculeStr);
+  else if (boost::algorithm::iends_with(moleculeStr, ".xyz")) {
+    xyzPath = moleculeStr;
+    if (!boost::filesystem::exists(xyzPath))
+      xyzPath = Res::AssetsFolder::Get().GetResourcePath("Molecules/" +
+                                                         moleculeStr);
+    if (!boost::filesystem::exists(xyzPath)) {
+      fmt::print(fg(fmt::color::red), "The XYZ file {} does not exist\n",
+                 moleculeStr);
+      return 1;
+    }
+    selectedMol = MoleculeEnum::XYZ;
+  } else {
+    fmt::print(fg(fmt::color::red),
+               "{} is not an avaliable molecule or a .xyz file\n",
                moleculeStr);
     return 1;
   }
-  selectedMol = moleculeMap.at(moleculeStr);
   fmt::print("    - Molecule = ");
   fmt::print(fg(fmt::color::green), "{}\n", moleculeStr);
 
@@ -196,6 +230,54 @@ int main(int argc, char *argv[]) {
     }
     convergence = levels.at(level);
   }
+  HF::DHFOptions dhfOptions;
+  if (options.contains("nucleus")) {
+    std::string model = options.at("nucleus");
+    boost::algorithm::to_lower(model);
+    if (model == "point")
+      dhfOptions.nuclearModel = Integrals::LibCint::NuclearModel::Point;
+    else if (model == "gaussian")
+      dhfOptions.nuclearModel = Integrals::LibCint::NuclearModel::Gaussian;
+    else {
+      fmt::print(fg(fmt::color::crimson), "--nucleus must be point or gaussian\n");
+      return 1;
+    }
+  }
+  if (options.contains("ssss")) {
+    std::string value = options.at("ssss");
+    boost::algorithm::to_lower(value);
+    if (value != "on" && value != "off") {
+      fmt::print(fg(fmt::color::crimson), "--ssss must be on or off\n");
+      return 1;
+    }
+    dhfOptions.includeSSSS = value == "on";
+  }
+  const bool dirac = selectedMethod == MethodEnum::DHF ||
+                     Driver::IsDiracCoulomb(selectedMethod);
+  if ((options.contains("nucleus") || options.contains("ssss")) && !dirac) {
+    fmt::print(fg(fmt::color::crimson),
+               "--nucleus and --ssss only apply to DHF and the DC methods\n");
+    return 1;
+  }
+  DC::ActiveSpace active;
+  if (options.contains("frozen") || options.contains("vcut")) {
+    if (!Driver::IsDiracCoulomb(selectedMethod)) {
+      fmt::print(fg(fmt::color::crimson),
+                 "--frozen and --vcut only apply to the DC correlated methods\n");
+      return 1;
+    }
+    try {
+      if (options.contains("frozen"))
+        active.frozenCore = std::stoul(options.at("frozen"));
+      if (options.contains("vcut"))
+        active.virtualCutoff = std::stod(options.at("vcut"));
+    } catch (const std::exception &) {
+      fmt::print(fg(fmt::color::crimson),
+                 "--frozen needs a number of electrons and --vcut an energy in hartrees\n");
+      return 1;
+    }
+  }
+
   if (optimise) {
     if (Driver::IsStochastic(selectedMethod)) {
       fmt::print(fg(fmt::color::crimson),
@@ -212,6 +294,7 @@ int main(int argc, char *argv[]) {
 
   Molecule mol;
   const char *moleculeName = nullptr;
+  std::string xyzName;
 
   switch (selectedMol) {
   case MoleculeEnum::H2:
@@ -229,6 +312,44 @@ int main(int argc, char *argv[]) {
   case MoleculeEnum::NH3:
     mol = Molecule::GenerateAmmoniaMolecule();
     moleculeName = "Ammonia (NH3)";
+    break;
+  case MoleculeEnum::He:
+    mol = Molecule::GenerateHeliumAtom();
+    moleculeName = "Helium atom (He)";
+    break;
+  case MoleculeEnum::Ne:
+    mol = Molecule::GenerateNeonAtom();
+    moleculeName = "Neon atom (Ne)";
+    break;
+  case MoleculeEnum::Ar:
+    mol = Molecule::GenerateArgonAtom();
+    moleculeName = "Argon atom (Ar)";
+    break;
+  case MoleculeEnum::Kr:
+    mol = Molecule::GenerateKryptonAtom();
+    moleculeName = "Krypton atom (Kr)";
+    break;
+  case MoleculeEnum::Xe:
+    mol = Molecule::GenerateXenonAtom();
+    moleculeName = "Xenon atom (Xe)";
+    break;
+  case MoleculeEnum::Ag:
+    mol = Molecule::GenerateSilverAtom();
+    moleculeName = "Silver atom (Ag)";
+    break;
+  case MoleculeEnum::AgH:
+    mol = Molecule::GenerateSilverHydrideMolecule();
+    moleculeName = "Silver Hydride (AgH)";
+    break;
+  case MoleculeEnum::XYZ:
+    try {
+      mol = Molecule::LoadFromXYZ(xyzPath.string());
+    } catch (const std::exception &e) {
+      fmt::print(fg(fmt::color::crimson), "{}\n", e.what());
+      return 1;
+    }
+    xyzName = xyzPath.stem().string();
+    moleculeName = xyzName.c_str();
     break;
   }
 
@@ -267,7 +388,8 @@ int main(int argc, char *argv[]) {
   if (optimise) {
     const bool converged =
         Driver::OptimiseGeometry(selectedMethod, selectedBasisSet.c_str(),
-                                 cabsBasisSet, mol, moleculeName, convergence);
+                                 cabsBasisSet, mol, moleculeName, convergence,
+                                 dhfOptions, active);
     Integrals::LibInt::CloseLibInt();
     if (Profile::IsEnabled())
       fmt::print("\n{}", Profile::Report());
@@ -280,6 +402,15 @@ int main(int argc, char *argv[]) {
     break;
   case MethodEnum::UHF:
     Driver::UHF(selectedBasisSet.c_str(), mol, moleculeName);
+    break;
+  case MethodEnum::DHF:
+    Driver::DHF(selectedBasisSet.c_str(), mol, moleculeName, dhfOptions);
+    break;
+  case MethodEnum::DC_MP2:
+  case MethodEnum::DC_CCSD:
+  case MethodEnum::DC_CCSD_T:
+    Driver::DiracCoulombCorrelated(selectedMethod, selectedBasisSet.c_str(), mol,
+                                   moleculeName, dhfOptions, active);
     break;
   case MethodEnum::DFT:
     Driver::DFT(selectedBasisSet.c_str(), mol, moleculeName);
@@ -339,6 +470,10 @@ void PrintHelpDialog() {
              "        - RHF = Restricted Hartree-Fock\n"
              "        - UHF = Unrestricted Hartree-Fock\n"
              "        - DFT = Kohn-Sham DFT (VWM + Slater-X)\n"
+             "        - DHF = Four component Dirac-Hartree-Fock "
+             "(Dirac-Coulomb, kinetically balanced)\n"
+             "              Kramers-unrestricted, the relativistic UHF: "
+             "open shells are allowed (also UDHF or DUHF)\n"
              "    \n");
   fmt::print(fg(fmt::color::teal) | fmt::emphasis::bold, "    MP\n");
   fmt::print(""
@@ -370,6 +505,15 @@ void PrintHelpDialog() {
       "        - MP2_F12_Opt   = MP2 F12 theory with the optimised amplitudes\n"
       "        - CCSD_F12b     = CCSD-F12b with the 3C(FIX) ansatz\n"
       "\n");
+  fmt::print(fg(fmt::color::orange) | fmt::emphasis::bold,
+             "    Relativistic (Dirac-Coulomb, on a DHF reference)\n");
+  fmt::print(""
+             "        - DC_MP2    = Second order Moller-Plesset over the "
+             "positive energy spinors\n"
+             "        - DC_CCSD   = Coupled Cluster Singles and Doubles over "
+             "the positive energy spinors\n"
+             "        - DC_CCSD_T = DC-CCSD with perturbative triples\n"
+             "\n");
   fmt::print(fg(fmt::color::crimson) | fmt::emphasis::bold, "    QMC + F12\n");
   fmt::print(
       ""
@@ -391,6 +535,14 @@ void PrintHelpDialog() {
              "    - LiH = Lithium Hydride\n"
              "    - H2O = Water\n"
              "    - NH3 = Ammonia\n"
+             "    Relativistic examples for DHF (all-electron basis sets: "
+             "STO-3G or x2c-SVPall beyond Kr)\n"
+             "    - He, Ne, Ar, Kr, Xe = Noble gas atoms\n"
+             "    - Ag  = Silver atom (odd electron count)\n"
+             "    - AgH = Silver Hydride\n"
+             "    - Any .xyz file (in Angstrom), given as a path or the name "
+             "of a file in Assets/Molecules\n"
+             "      e.g. \"Hydrogen Bromide.xyz\"\n"
              "\n");
 
   if (SCESS::Res::AssetsFolder::Get().Init()) {
@@ -430,6 +582,13 @@ void PrintHelpDialog() {
              "finite differences (not QMC)\n"
              "    --convergence = Convergence of --opt: loose, normal "
              "(default), tight or verytight\n"
+             "    --nucleus = DHF nuclear model: point (default) or gaussian "
+             "(Visscher-Dyall)\n"
+             "    --ssss = DHF (SS|SS) integrals: on (default) or off\n"
+             "    --frozen = DC methods: number of core electrons (spinors) "
+             "left uncorrelated\n"
+             "    --vcut = DC methods: virtual spinors above this energy "
+             "(hartrees) are left out\n"
              "\n");
 }
 //

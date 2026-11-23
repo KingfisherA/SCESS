@@ -156,6 +156,16 @@ namespace SCESS {
         static Molecule GenerateEtheneMolecule();
         static Molecule GenerateAmmoniaMolecule();
         static Molecule GenerateCarbeneMolecule();
+        //A single atom at the origin
+        static Molecule GenerateAtom(const std::string &symbol);
+        //Heavier atoms and a heavy metal hydride, to exercise Dirac-Hartree-Fock (relativistic core electrons)
+        static Molecule GenerateHeliumAtom() { return GenerateAtom("He"); }
+        static Molecule GenerateNeonAtom() { return GenerateAtom("Ne"); }
+        static Molecule GenerateArgonAtom() { return GenerateAtom("Ar"); }
+        static Molecule GenerateKryptonAtom() { return GenerateAtom("Kr"); }
+        static Molecule GenerateXenonAtom() { return GenerateAtom("Xe"); }
+        static Molecule GenerateSilverAtom() { return GenerateAtom("Ag"); }
+        static Molecule GenerateSilverHydrideMolecule();
 
     private:
         std::vector<Atom> mAtoms;

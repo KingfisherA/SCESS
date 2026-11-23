@@ -11,17 +11,23 @@
 #include "Quantum/Basis/CGF.h"
 #include "Quantum/CC/CC.h"
 #include "Quantum/CI/CI.h"
+#include "Quantum/CC/DiracCC.h"
 #include "Quantum/DFT/DFT.h"
 #include "Quantum/F12/F12.h"
 #include "Quantum/F12_QMC/F12_QMC.h"
+#include "Quantum/HF/DHF.h"
+#include "Quantum/HF/SpinorGrid.h"
+#include "Quantum/Integrals/Grid/MolGrid.h"
 #include "Quantum/HF/HF.h"
 #include "Quantum/Integrals/IntegralTransforms.h"
 #include "Quantum/Integrals/IntegralsF12.h"
+#include "Quantum/Integrals/IntegralsLibCint.h"
 #include "Quantum/Integrals/IntegralsLibInt.h"
 #include "Quantum/Molecule.h"
 #include "Quantum/Optimise/GDIIS.h"
 #include "Quantum/Optimise/Gradients.h"
 #include "Quantum/QMC/QMC.h"
+#include "Tensor/TensorEinsum.h"
 #include "Tensor/TensorOperations.h"
 #include "Utilities/Utilities.h"
 
@@ -91,6 +97,45 @@ constexpr double H2O_RHF_MIN_ANGLE = 100.0269; // degrees
 constexpr double CH3_UHF_MIN = -39.5466636333;
 constexpr double CH3_UHF_MIN_R = 1.071648;
 constexpr double H2O_MP2_MIN = -75.0061363372;
+// Four component Dirac-Hartree-Fock (Dirac-Coulomb, point nucleus unless
+// stated), from Scripts/verification/dhf_check.py (PySCF's scf.DHF with
+// SCESS's basis set files and speed of light)
+constexpr double H_DZ_DHF = -0.4992847539;
+constexpr double H2O_DZ_DHF = -76.0815881119;
+constexpr double H2O_DZ_DHF_NO_SSSS = -76.0815924654;
+constexpr double HBr_STO3G_DHF = -2571.5957198555;
+constexpr double Kr_DZ_DHF_GAUSSIAN = 0.0;
+// Below the DHF limit of Xe (about -7446.9): the contracted basis contracts the
+// kinetically balanced small component too. PySCF gives the same energy.
+constexpr double Xe_X2C_DHF_NO_SSSS = -7536.5722512851;
+// Dirac-Coulomb correlation energies, from Scripts/verification/dc_check.py
+// (PySCF's GCCSD and gccsd_t on the DHF spinor integrals)
+constexpr double H2O_DZ_DC_MP2 = -0.2040170758;
+constexpr double H2O_DZ_DC_CCSD = -0.2133398667;
+constexpr double H2O_DZ_DC_T = -0.0030612818;
+// Without (SS|SS), 2 frozen core electrons and virtual spinors below 2 Eh
+constexpr double H2O_DZ_DC_FC_MP2 = -0.1316428566;
+constexpr double H2O_DZ_DC_FC_CCSD = -0.1378476933;
+constexpr double H2O_DZ_DC_FC_T = -0.0016964605;
+// Ar / x2c-SVPall with 10 frozen core electrons
+constexpr double Ar_X2C_DC_MP2 = -0.1412596087;
+constexpr double Ar_X2C_DC_CCSD = -0.1525711670;
+constexpr double Ar_X2C_DC_T = -0.0007091687;
+// Open shell Li / cc-pVDZ (2s^1): Kramers-unrestricted DHF, the relativistic
+// analogue of UHF, and the DC methods on it
+constexpr double Li_DZ_DHF = -7.4332232399;
+constexpr double Li_DZ_DC_MP2 = -0.0001921519;
+constexpr double Li_DZ_DC_CCSD = -0.0002160742;
+constexpr double Li_DZ_DC_T = -0.0000002359;
+// Frobenius norms of the raw libcint spinor integrals of H2O / cc-pVDZ (no
+// factors of c), also from dhf_check.py
+constexpr double H2O_DZ_NORM_OVLP = 9.847740491614;
+constexpr double H2O_DZ_NORM_SPSP = 95.257907467644;
+constexpr double H2O_DZ_NORM_NUC = 114.482293376656;
+constexpr double H2O_DZ_NORM_SPNUCSP = 5658.852073435279;
+constexpr double H2O_DZ_NORM_LLLL = 56.378122801839;
+constexpr double H2O_DZ_NORM_SSLL = 926.134689646039;
+constexpr double H2O_DZ_NORM_SSSS = 38738.524920606862;
 } // namespace Reference
 //
 static int gFailures = 0;
@@ -871,6 +916,251 @@ int RunRegressionTests() {
     Report("H2O / STO-3G MP2 (finite-difference gradients)", mp2);
     CheckEnergy("H2O / STO-3G MP2 minimum", mp2.energy, Reference::H2O_MP2_MIN,
                 1e-6);
+  }
+
+  fmt::print(fmt::emphasis::bold,
+             "\n--- Dirac-Hartree-Fock (libcint spinor integrals) ---\n");
+  {
+    using namespace Integrals::LibCint;
+    auto Norm = [](const ComplexTEI &t) {
+      return Eigen::Map<const Eigen::VectorXcd>(t.data(), t.size()).norm();
+    };
+    // Einsum with complex tensors (as in the DHF Coulomb and exchange
+    // matrices) against explicit sums
+    {
+      enum { P, Q, R, T };
+      ComplexTEI t(4, 5, 6, 3);
+      Eigen::Tensor<Complex, 2> d(5, 6);
+      t.setRandom();
+      d.setRandom();
+      const Eigen::Tensor<Complex, 2> k =
+          Einsum<Indices<P, Q, R, T>, Indices<Q, R>, Indices<P, T>>(t, d);
+      double maxDiff = 0.0;
+      for (Eigen::Index p = 0; p < 4; p++)
+        for (Eigen::Index l = 0; l < 3; l++) {
+          Complex sum = 0.0;
+          for (Eigen::Index q = 0; q < 5; q++)
+            for (Eigen::Index r = 0; r < 6; r++)
+              sum += t(p, q, r, l) * d(q, r);
+          maxDiff = std::max(maxDiff, std::abs(sum - k(p, l)));
+        }
+      CheckEnergy("complex Einsum (ij|kl) D_jk -> K_il max |diff|", maxDiff,
+                  0.0, 1e-12);
+    }
+
+    auto RunDHF = [](const Molecule &mol, const BasisSet &basis,
+                     HF::DHFOptions options = {}) {
+      options.convergeLimit = 1e-10;
+      std::stringstream ss;
+      return HF::DHF(mol, basis, options, nullptr, &ss);
+    };
+
+    // The spinor integrals of the basis SCESS hands libcint against PySCF's:
+    // checks the shells and their (renormalised) contraction coefficients
+    const Molecule water = Molecule::GenerateWaterMolecule();
+    const BasisSet basis("cc-pVDZ", water);
+    auto cint = std::make_shared<const CintBasis>(
+        BuildCintBasis(basis, water, NuclearModel::Point));
+    const Eigen::MatrixXcd S = SpinorOneElectron(*cint, OneElectron::Overlap);
+    CheckEnergy("H2O / cc-pVDZ max |<i|i> - 1|",
+                (S.diagonal().array() - 1.0).abs().maxCoeff(), 0.0, 1e-12);
+    CheckEnergy("H2O / cc-pVDZ |<i|j>|", S.norm(),
+                Reference::H2O_DZ_NORM_OVLP, 1e-9);
+    CheckEnergy("H2O / cc-pVDZ |<sp i|sp j>|",
+                SpinorOneElectron(*cint, OneElectron::SpSp).norm(),
+                Reference::H2O_DZ_NORM_SPSP, 1e-8);
+    CheckEnergy("H2O / cc-pVDZ |<i|V|j>|",
+                SpinorOneElectron(*cint, OneElectron::Nuclear).norm(),
+                Reference::H2O_DZ_NORM_NUC, 1e-8);
+    CheckEnergy("H2O / cc-pVDZ |<sp i|V|sp j>|",
+                SpinorOneElectron(*cint, OneElectron::SpNucSp).norm(),
+                Reference::H2O_DZ_NORM_SPNUCSP, 1e-6);
+    CheckEnergy("H2O / cc-pVDZ |(LL|LL)|",
+                Norm(SpinorTwoElectron(*cint, TwoElectron::LLLL, 1.0)),
+                Reference::H2O_DZ_NORM_LLLL, 1e-8);
+    CheckEnergy("H2O / cc-pVDZ |(SS|LL)|",
+                Norm(SpinorTwoElectron(*cint, TwoElectron::SSLL, 1.0)),
+                Reference::H2O_DZ_NORM_SSLL, 1e-7);
+    CheckEnergy("H2O / cc-pVDZ |(SS|SS)|",
+                Norm(SpinorTwoElectron(*cint, TwoElectron::SSSS, 1.0)),
+                Reference::H2O_DZ_NORM_SSSS, 1e-5);
+
+    // The spinor plots: the large component functions and their sigma.p
+    // evaluated on a molecular grid reproduce libcint's overlap integrals
+    // (checks the Cartesian to spinor transformation, its s and p factors and
+    // the small component formula)
+    {
+      Quadrature::MolGrid grid(&water, &basis);
+      grid.Create(Quadrature::MolGrid::ULTRAFINE_RES);
+      const Eigen::VectorXd &weights = grid.GetWeights();
+      const HF::SpinorEvaluator evaluator(cint);
+      const Eigen::Index n = cint->n2c;
+      Eigen::MatrixXcd gridS = Eigen::MatrixXcd::Zero(n, n);
+      Eigen::MatrixXcd gridSpSp = Eigen::MatrixXcd::Zero(n, n);
+      Eigen::VectorXcd la, lb, sa, sb;
+      Eigen::Index point = 0;
+      for (const auto &atomGrid : grid.GetAtomicGrids()) {
+        const Eigen::MatrixXd positions = atomGrid.GetPositions();
+        for (Eigen::Index p = 0; p < positions.rows(); p++, point++) {
+          evaluator.EvaluateBasis(positions.row(p).transpose(), la, lb, sa, sb);
+          const double w = weights(point);
+          gridS.noalias() += w * (la.conjugate() * la.transpose() +
+                                  lb.conjugate() * lb.transpose());
+          gridSpSp.noalias() += w * (sa.conjugate() * sa.transpose() +
+                                     sb.conjugate() * sb.transpose());
+        }
+      }
+      const Eigen::MatrixXcd spsp = SpinorOneElectron(*cint, OneElectron::SpSp);
+      // Limited by the quadrature of the tight oxygen 1s functions (an error
+      // in the transformation would be of order 1)
+      CheckEnergy("H2O / cc-pVDZ spinor grid max |<i|j> diff|",
+                  (gridS - S).cwiseAbs().maxCoeff(), 0.0, 1e-4);
+      CheckEnergy("H2O / cc-pVDZ spinor grid max |<sp i|sp j> diff| (rel.)",
+                  (gridSpSp - spsp).cwiseAbs().maxCoeff() /
+                      spsp.cwiseAbs().maxCoeff(),
+                  0.0, 1e-4);
+    }
+
+    // One set of integrals for both water energies: leaving (SS|SS) out only
+    // changes the SCF
+    const HF::DiracInts ints = HF::EvaluateDiracIntegrals(*cint, true);
+    HF::DHFOptions options;
+    options.convergeLimit = 1e-10;
+    std::stringstream ss;
+    const HF::DHF_Wfn waterDHF =
+        HF::DHF(ints, cint, water.GetNoElectrons(), water.CalculateVnn(),
+                options, nullptr, &ss);
+    CheckEnergy("H2O / cc-pVDZ E(DHF)", waterDHF.E_DHF, Reference::H2O_DZ_DHF,
+                1e-8);
+
+    // The field plotted for a spinor: |psi|^2 of the HOMO (all four
+    // components, including the 1/2c of the small component) integrates to 1
+    {
+      Quadrature::MolGrid grid(&water, &basis);
+      grid.Create(Quadrature::MolGrid::ULTRAFINE_RES);
+      const Eigen::VectorXd &weights = grid.GetWeights();
+      const Eigen::Index homo =
+          waterDHF.nNegative + (Eigen::Index)water.GetNoElectrons() - 1;
+      const auto field = HF::SpinorEvaluator::Field(
+          std::make_shared<const HF::SpinorEvaluator>(cint),
+          waterDHF.C.col(homo), HF::SpinorComponent::Magnitude,
+          HF::SPEED_OF_LIGHT);
+      double norm = 0.0;
+      Eigen::Index point = 0;
+      for (const auto &atomGrid : grid.GetAtomicGrids()) {
+        const Eigen::MatrixXd positions = atomGrid.GetPositions();
+        for (Eigen::Index p = 0; p < positions.rows(); p++, point++) {
+          const double psi = field((float)positions(p, 0),
+                                   (float)positions(p, 1),
+                                   (float)positions(p, 2));
+          norm += weights(point) * psi * psi;
+        }
+      }
+      // The field is single precision
+      CheckEnergy("H2O / cc-pVDZ HOMO spinor integral of |psi|^2", norm, 1.0,
+                  1e-5);
+    }
+    options.includeSSSS = false;
+    CheckEnergy("H2O / cc-pVDZ E(DHF) without (SS|SS)",
+                HF::DHF(ints, cint, water.GetNoElectrons(),
+                        water.CalculateVnn(), options, nullptr, &ss)
+                    .E_DHF,
+                Reference::H2O_DZ_DHF_NO_SSSS, 1e-8);
+
+    // One electron: no two electron energy, and an odd number of electrons
+    const Molecule hydrogen({Atom("H", Eigen::Vector3d::Zero())});
+    CheckEnergy("H / cc-pVDZ E(DHF)",
+                RunDHF(hydrogen, BasisSet("cc-pVDZ", hydrogen)).E_DHF,
+                Reference::H_DZ_DHF, 1e-8);
+
+    const Molecule hbr({Atom("Br", Eigen::Vector3d::Zero()),
+                        Atom("H", Eigen::Vector3d(0.0, 0.0, 1.414) *
+                                      ANGSTROM_2_BOHR)});
+    CheckEnergy("HBr / STO-3G E(DHF)",
+                RunDHF(hbr, BasisSet("sto-3g", hbr)).E_DHF,
+                Reference::HBr_STO3G_DHF, 1e-8);
+
+    HF::DHFOptions noSSSS;
+    noSSSS.includeSSSS = false;
+    const Molecule xenon = Molecule::GenerateXenonAtom();
+    CheckEnergy("Xe / x2c-SVPall E(DHF) without (SS|SS)",
+                RunDHF(xenon, BasisSet("x2c-SVPall", xenon), noSSSS).E_DHF,
+                Reference::Xe_X2C_DHF_NO_SSSS, 1e-8);
+
+    HF::DHFOptions gaussian;
+    gaussian.nuclearModel = NuclearModel::Gaussian;
+    const Molecule krypton = Molecule::GenerateKryptonAtom();
+    CheckEnergy("Kr / cc-pVDZ E(DHF), Gaussian nucleus",
+                RunDHF(krypton, BasisSet("cc-pVDZ", krypton), gaussian).E_DHF,
+                Reference::Kr_DZ_DHF_GAUSSIAN, 1e-8);
+  }
+
+  fmt::print(fmt::emphasis::bold,
+             "\n--- Dirac-Coulomb MP2, CCSD and CCSD(T) ---\n");
+  {
+    // DC-MP2, DC-CCSD and DC-(T) of a molecule from a tightly converged DHF
+    // reference (MP2 depends on the orbitals to first order)
+    auto CheckDC = [](const std::string &label, const Molecule &mol,
+                      const char *basisName, bool includeSSSS,
+                      const DC::ActiveSpace &active, double mp2Ref,
+                      double ccsdRef, double tRef, double refDHF = 0.0) {
+      const BasisSet basis(basisName, mol);
+      HF::DHFOptions options;
+      options.includeSSSS = includeSSSS;
+      options.convergeLimit = 1e-12;
+      options.maxIterations = 200;
+      std::stringstream ss;
+      HF::DiracInts ints;
+      const HF::DHF_Wfn dhf =
+          HF::DHF(mol, basis, options, nullptr, &ss, &ints);
+      if (refDHF != 0.0)
+        CheckEnergy((label + " E(DHF)").c_str(), dhf.E_DHF, refDHF, 1e-8);
+      const DC::SpinorIntegrals spinorInts =
+          DC::MakeSpinorIntegrals(ints, dhf, active);
+      if (active.frozenCore == 0 && !std::isfinite(active.virtualCutoff)) {
+        // E(DHF) = sum_i f_ii - 1/2 sum_ij <ij||ij> + Vnn checks the spinor
+        // integral transformation (with the (SS|LL) and (LL|SS) blocks)
+        DC::Complex e = 0.0;
+        for (Eigen::Index i = 0; i < spinorInts.nOcc; i++) {
+          e += spinorInts.fock(i, i);
+          for (Eigen::Index j = 0; j < spinorInts.nOcc; j++)
+            e -= 0.5 * spinorInts.oooo(i, j, i, j);
+        }
+        CheckEnergy((label + " E(DHF) from the spinor integrals").c_str(),
+                    e.real() + dhf.Vnn, dhf.E_DHF, 1e-9);
+      }
+      CheckEnergy((label + " E(DC-MP2 correlation)").c_str(),
+                  DC::MP2(spinorInts), mp2Ref, 1e-8);
+      const DC::CCSDResult cc = DC::CCSD(spinorInts, 1e-11, 200);
+      CheckEnergy((label + " E(DC-CCSD correlation)").c_str(), cc.E_CCSD,
+                  ccsdRef, 1e-8);
+      CheckEnergy((label + " Im E(DC-CCSD)").c_str(), cc.E_CCSD_Imag, 0.0,
+                  1e-10);
+      CheckEnergy((label + " E(DC-(T))").c_str(),
+                  DC::TriplesCorrection(spinorInts, cc.t1, cc.t2), tRef,
+                  1e-9);
+    };
+
+    const Molecule water = Molecule::GenerateWaterMolecule();
+    CheckDC("H2O / cc-pVDZ", water, "cc-pVDZ", true, {},
+            Reference::H2O_DZ_DC_MP2, Reference::H2O_DZ_DC_CCSD,
+            Reference::H2O_DZ_DC_T);
+    DC::ActiveSpace reduced;
+    reduced.frozenCore = 2;
+    reduced.virtualCutoff = 2.0;
+    CheckDC("H2O / cc-pVDZ (no (SS|SS), frozen core, cutoff)", water,
+            "cc-pVDZ", false, reduced, Reference::H2O_DZ_DC_FC_MP2,
+            Reference::H2O_DZ_DC_FC_CCSD, Reference::H2O_DZ_DC_FC_T);
+    DC::ActiveSpace argonCore;
+    argonCore.frozenCore = 10;
+    CheckDC("Ar / x2c-SVPall (10 frozen)", Molecule::GenerateArgonAtom(),
+            "x2c-SVPall", true, argonCore, Reference::Ar_X2C_DC_MP2,
+            Reference::Ar_X2C_DC_CCSD, Reference::Ar_X2C_DC_T);
+    // Open shell: an odd number of electrons in Kramers-unrestricted DHF
+    CheckDC("Li / cc-pVDZ (open shell)",
+            Molecule::GenerateAtom("Li"), "cc-pVDZ", true, {},
+            Reference::Li_DZ_DC_MP2, Reference::Li_DZ_DC_CCSD,
+            Reference::Li_DZ_DC_T, Reference::Li_DZ_DHF);
   }
 
   if (gFailures == 0)
