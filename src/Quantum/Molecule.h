@@ -84,35 +84,21 @@ namespace SCESS {
     class Molecule {
     public:
         Molecule() = default;
-        Molecule(const Molecule &m) : mAtoms(m.mAtoms), mBonds(m.mBonds),
-                                      mNoElectrons(m.mNoElectrons) {
-        }
-        Molecule(Molecule &&m) noexcept : mAtoms(std::move(m.mAtoms)), mBonds(std::move(m.mBonds)),
-                                          mNoElectrons(m.mNoElectrons) {
-        }
+        //Every member is copyable, so the defaults keep the charge and multiplicity of copies (geometry
+        //optimisation and finite-difference gradients displace copies)
+        Molecule(const Molecule &m) = default;
+        Molecule(Molecule &&m) noexcept = default;
         explicit Molecule(const std::vector<Atom> &atomsIn): mAtoms(atomsIn) {
             for (const Atom &a: mAtoms)
-                mNoElectrons += a.GetCharge();
+                mNuclearCharge += a.GetCharge();
         }
         explicit Molecule(std::vector<Atom> &&atomsIn) : mAtoms(std::move(atomsIn)) {
             for (const Atom &a: mAtoms)
-                mNoElectrons += a.GetCharge();
+                mNuclearCharge += a.GetCharge();
         }
 
-        Molecule& operator=(const Molecule& m) {
-            mAtoms = m.mAtoms;
-            mBonds = m.mBonds;
-            mNoElectrons = m.mNoElectrons;
-            return *this;
-        }
-
-        Molecule& operator=(Molecule&& m) noexcept {
-            mAtoms = std::move(m.mAtoms);
-            mBonds = std::move(m.mBonds);
-            mNoElectrons = m.mNoElectrons;
-
-            return *this;
-        }
+        Molecule &operator=(const Molecule &m) = default;
+        Molecule &operator=(Molecule &&m) noexcept = default;
 
         void AddAtom(const Atom &a);
         const Atom &GetAtom(size_t index) const {
@@ -141,9 +127,39 @@ namespace SCESS {
         const std::unordered_set<BondPair> &GetBonds() const {
             return mBonds;
         }
+        //The number of electrons: the sum of the nuclear charges less the net charge
         size_t GetNoElectrons() const {
-            return mNoElectrons;
+            const long n = (long) mNuclearCharge - mNetCharge;
+            return n > 0 ? (size_t) n : 0;
         }
+        //
+        //Net molecular charge (positive for a cation). Throws if it would leave fewer than zero electrons.
+        void SetNetCharge(int charge);
+        int GetNetCharge() const {
+            return mNetCharge;
+        }
+        //
+        //Spin multiplicity 2S + 1; 0 (the default) is the lowest multiplicity: 1 for an even number of electrons
+        //and 2 for an odd number
+        void SetMultiplicity(int multiplicity);
+        //The multiplicity in use (the lowest when none was set)
+        int GetMultiplicity() const {
+            return mMultiplicity > 0 ? mMultiplicity : (GetNoElectrons() % 2 ? 2 : 1);
+        }
+        //Whether a multiplicity was set explicitly
+        bool HasMultiplicity() const {
+            return mMultiplicity > 0;
+        }
+        //The high-spin (M_s = S) electron counts of the multiplicity
+        size_t GetNoAlphaElectrons() const {
+            return (GetNoElectrons() + GetMultiplicity() - 1) / 2;
+        }
+        size_t GetNoBetaElectrons() const {
+            return GetNoElectrons() - GetNoAlphaElectrons();
+        }
+        //Throws std::invalid_argument unless the charge and multiplicity are consistent (2S + 1 has the parity
+        //of N + 1 and 1 <= 2S + 1 <= N + 1)
+        void ValidateSpin() const;
 
         double CalculateVnn() const;
 
@@ -170,7 +186,11 @@ namespace SCESS {
     private:
         std::vector<Atom> mAtoms;
         std::unordered_set<BondPair> mBonds;
-        size_t mNoElectrons = 0;
+        //Sum of the nuclear charges
+        size_t mNuclearCharge = 0;
+        int mNetCharge = 0;
+        //0 = the lowest multiplicity
+        int mMultiplicity = 0;
     };
     //
     //

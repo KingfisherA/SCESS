@@ -140,7 +140,7 @@ int main(int argc, char *argv[]) {
   };
   std::unordered_set<std::string> allowableAdditionalOps = {
       "CABS", "seed", "convergence", "nucleus", "ssss", "frozen", "vcut",
-      "cc-level"};
+      "cc-level", "charge", "multiplicity"};
   std::unordered_map<std::string, std::string> options;
 
   fmt::print(fmt::emphasis::bold, "\n\n--- Selected Launch Options ---\n");
@@ -315,6 +315,31 @@ int main(int argc, char *argv[]) {
     return 1;
   }
 
+  // Charge and multiplicity of the molecule (applied once it is built)
+  int netCharge = 0, multiplicity = 0;
+  try {
+    if (options.contains("charge"))
+      netCharge = std::stoi(options.at("charge"));
+    if (options.contains("multiplicity"))
+      multiplicity = std::stoi(options.at("multiplicity"));
+  } catch (const std::exception &) {
+    fmt::print(fg(fmt::color::crimson),
+               "--charge and --multiplicity need integers\n");
+    return 1;
+  }
+  if (multiplicity < 0 ||
+      (options.contains("multiplicity") && multiplicity == 0)) {
+    fmt::print(fg(fmt::color::crimson),
+               "--multiplicity needs a positive integer (2S + 1)\n");
+    return 1;
+  }
+  if (multiplicity > 0 && !Driver::SupportsMultiplicity(selectedMethod)) {
+    fmt::print(fg(fmt::color::crimson),
+               "--multiplicity only applies to UHF (the other methods take the "
+               "lowest multiplicity)\n");
+    return 1;
+  }
+
   if (optimise) {
     if (Driver::IsStochastic(selectedMethod)) {
       fmt::print(fg(fmt::color::crimson),
@@ -394,6 +419,21 @@ int main(int argc, char *argv[]) {
     break;
   }
 
+  try {
+    mol.SetNetCharge(netCharge);
+    mol.SetMultiplicity(multiplicity);
+    mol.ValidateSpin();
+  } catch (const std::invalid_argument &e) {
+    fmt::print(fg(fmt::color::crimson), "{}\n", e.what());
+    return 1;
+  }
+  if (netCharge != 0 || multiplicity > 0) {
+    fmt::print("    - Charge = ");
+    fmt::print(fg(fmt::color::green), "{}\n", netCharge);
+    fmt::print("    - Multiplicity = ");
+    fmt::print(fg(fmt::color::green), "{}\n", mol.GetMultiplicity());
+  }
+
   std::string cabsName;
   const char *cabsBasisSet = nullptr;
   if (selectedMethod == MethodEnum::MP2_F12_Fixed ||
@@ -448,6 +488,9 @@ int main(int argc, char *argv[]) {
     }
   }
 
+  // The methods throw on input they cannot treat (e.g. RHF of an odd number of
+  // electrons)
+  try {
   if (optimise) {
     const bool converged =
         Driver::OptimiseGeometry(selectedMethod, selectedBasisSet.c_str(),
@@ -523,6 +566,12 @@ int main(int argc, char *argv[]) {
     Driver::CCSD_QMC_MP2_F12(selectedBasisSet.c_str(), cabsBasisSet, mol,
                              moleculeName, seed);
     break;
+  }
+  } catch (const std::exception &e) {
+    fmt::print(fg(fmt::color::crimson), "The calculation failed: {}\n",
+               e.what());
+    Integrals::LibInt::CloseLibInt();
+    return 1;
   }
 
   Integrals::LibInt::CloseLibInt();
@@ -679,6 +728,9 @@ void PrintHelpDialog() {
              "left uncorrelated\n"
              "    --vcut = DC methods: virtual spinors above this energy "
              "(hartrees) are left out\n"
+             "    --charge = Net charge of the molecule (default 0)\n"
+             "    --multiplicity = Spin multiplicity 2S + 1 for UHF (default the "
+             "lowest)\n"
              "\n");
 }
 //

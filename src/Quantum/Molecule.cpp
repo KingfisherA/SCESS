@@ -87,8 +87,38 @@ namespace SCESS
     //
     void Molecule::AddAtom(const Atom &a)
     {
-        mNoElectrons += a.GetCharge();
+        mNuclearCharge += a.GetCharge();
         mAtoms.emplace_back(a);
+    }
+    //
+    void Molecule::SetNetCharge(int charge)
+    {
+        if ((long) mNuclearCharge - charge < 0)
+            throw std::invalid_argument("A net charge of " + std::to_string(charge) + " leaves fewer than zero electrons "
+                                        "(the nuclear charges sum to " + std::to_string(mNuclearCharge) + ")");
+        mNetCharge = charge;
+    }
+    //
+    void Molecule::SetMultiplicity(int multiplicity)
+    {
+        if (multiplicity < 0)
+            throw std::invalid_argument("The multiplicity must be positive (or 0 for the lowest)");
+        mMultiplicity = multiplicity;
+    }
+    //
+    void Molecule::ValidateSpin() const
+    {
+        const size_t n = GetNoElectrons();
+        const int m = GetMultiplicity();
+        if (m < 1 || (size_t) m > n + 1)
+            throw std::invalid_argument("A multiplicity of " + std::to_string(m) + " is impossible with " +
+                                        std::to_string(n) + " electrons (it must be between 1 and " +
+                                        std::to_string(n + 1) + ")");
+        if ((n + m - 1) % 2 != 0)
+            throw std::invalid_argument("A multiplicity of " + std::to_string(m) + " is impossible with " +
+                                        std::to_string(n) + " electrons (" +
+                                        (n % 2 ? "odd electron counts need an even multiplicity" :
+                                                 "even electron counts need an odd multiplicity") + ")");
     }
     //
     std::vector<libint2::Atom> Molecule::GetAtomsLibInt() const

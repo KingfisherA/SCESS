@@ -204,6 +204,10 @@ namespace SCESS::HF {
             *console << "Integral evaluation completed in " <<
                     duration_cast<milliseconds>(high_resolution_clock::now() - start).count() << " milliseconds\n";
 
+        //Kramers-unrestricted DHF fills the lowest spinors, so a multiplicity cannot be imposed
+        if (molecule.HasMultiplicity())
+            throw std::runtime_error("Dirac-Hartree-Fock does not support a set multiplicity (it fills the lowest "
+                                     "spinors)");
         DHF_Wfn wfn = DHF(ints, std::move(basis), molecule.GetNoElectrons(), molecule.CalculateVnn(), options,
                           thread, console);
         if (intsOut)

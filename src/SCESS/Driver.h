@@ -48,6 +48,8 @@ namespace SCESS::Driver {
     };
     //
     bool IsDiracCoulomb(Method method);
+    //Whether the method takes a multiplicity other than the lowest (open shells beyond a doublet)
+    bool SupportsMultiplicity(Method method);
     //
     //Whether the method's energy is stochastic (QMC), and so cannot be differentiated to optimise a geometry
     bool IsStochastic(Method method);

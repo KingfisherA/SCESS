@@ -38,8 +38,8 @@ namespace SCESS::F12 {
                                          const DH::Thread *thread,
                                          std::stringstream *console,
                                          bool buildQMCIntegrals) {
-        if (mol.GetNoElectrons() % 2 != 0)
-            throw std::runtime_error("F12 methods require a closed-shell molecule (an even number of electrons)");
+        if (mol.GetNoElectrons() % 2 != 0 || mol.GetMultiplicity() != 1)
+            throw std::runtime_error("F12 methods require a closed-shell singlet (an even number of electrons)");
 
         auto ShouldStop = [thread]() { return thread && thread->ShouldStop(); };
         auto atoms = mol.GetAtomsLibInt();

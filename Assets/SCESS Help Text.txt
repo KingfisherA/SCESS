@@ -71,3 +71,5 @@ Note!
     --convergence = Convergence of --opt: loose, normal (default), tight or verytight
     --nucleus = DHF nuclear model: point (default) or gaussian (Visscher-Dyall)
     --ssss = DHF (SS|SS) integrals: on (default) or off
+    --charge = Net charge of the molecule (default 0)
+    --multiplicity = Spin multiplicity 2S + 1 for UHF (default the lowest)

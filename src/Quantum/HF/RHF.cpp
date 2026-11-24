@@ -44,6 +44,8 @@ namespace SCESS::HF {
 
         if (molecule.GetNoElectrons() % 2 != 0)
             throw std::runtime_error("Closed-shell RHF requires an even number of electrons");
+        if (molecule.GetMultiplicity() != 1)
+            throw std::runtime_error("Closed-shell RHF requires a singlet (multiplicity 1); use UHF instead");
 
         if (console)
             *console << "\nBeginning integral evaluation...\n";

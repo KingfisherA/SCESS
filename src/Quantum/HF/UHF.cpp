@@ -53,7 +53,12 @@ namespace SCESS::HF {
             *console << "Integral evaluation completed in " <<
                     duration_cast<milliseconds>(integralEndTP - integralStartTP).count() << " milliseconds\n";
 
-        auto alphaElectrons = molecule.GetNoElectrons() / 2;
+        //With a multiplicity set, the high-spin M_s = S counts (alpha >= beta); without one the historical split
+        //(the extra electron of an odd count is beta), which leaves the energies unchanged either way
+        molecule.ValidateSpin();
+        const size_t alphaElectrons = molecule.HasMultiplicity()
+                                          ? molecule.GetNoAlphaElectrons()
+                                          : molecule.GetNoElectrons() / 2;
 
         HF_Wfn wfn = UHF(mints,
                         alphaElectrons,

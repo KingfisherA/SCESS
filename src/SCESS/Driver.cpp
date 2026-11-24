@@ -238,6 +238,10 @@ namespace SCESS::Driver {
         fmt::print("  E(Total) = {} hartrees\n", ciWfn.E_CI(0));
     }
     //
+    bool SupportsMultiplicity(Method method) {
+        return method == Method::UHF;
+    }
+    //
     void FCIQMC(const char *basisSetName, const Molecule &mol, const char *moleculeName,
                 std::optional<uint64_t> seed) {
         fmt::print(fmt::emphasis::bold, "--- Performing FCIQMC calculation on {} ---\n",

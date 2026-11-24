@@ -52,6 +52,8 @@ namespace SCESS::DFT {
         const TEITensor &tei = mints.eri;
 
         auto nElectrons = static_cast<uint32_t>(mol.GetNoElectrons());
+        if (nElectrons % 2 != 0 || mol.GetMultiplicity() != 1)
+            throw std::runtime_error("Restricted Kohn-Sham DFT requires a closed-shell singlet");
 
         SelfAdjointEigenSolver<MatrixXd> eigensolver;
         eigensolver.compute(S);
