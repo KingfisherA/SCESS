@@ -76,6 +76,11 @@ int main(int argc, char *argv[]) {
       const int failures = Tests::RunForceFieldTests();
       return failures == 0 ? 0 : 1;
     }
+    // "test structure" runs only the molecule editor's structure tests
+    if (args.size() > 1 && boost::algorithm::iequals(args[1], "structure")) {
+      const int failures = Tests::RunStructureTests();
+      return failures == 0 ? 0 : 1;
+    }
     Integrals::LibInt::InitLibInt();
     // "test qed" runs only the DHF QED tests
     if (args.size() > 1 && boost::algorithm::iequals(args[1], "qed")) {
@@ -804,7 +809,9 @@ void PrintHelpDialog() {
   fmt::print("        SCESS test     = Run the regression tests against "
              "reference energies\n"
              "        SCESS test uff = Run only the (fast) force field tests\n"
-             "        SCESS test cas = Run only the CASCI / CASSCF tests\n\n");
+             "        SCESS test cas = Run only the CASCI / CASSCF tests\n"
+             "        SCESS test structure = Run only the molecule editor's "
+             "structure tests\n\n");
   fmt::print("--- Available Molecules ---\n"
              "    - H2  = Hydrogen \n"
              "    - LiH = Lithium Hydride\n"

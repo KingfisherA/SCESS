@@ -6,6 +6,7 @@
 #include <Eigen/Core>
 //
 #include "Quantum/Molecule.h"
+#include "Quantum/ForceField/UFF.h"
 
 namespace DH {
     class Thread;
@@ -112,6 +113,15 @@ namespace SCESS::ForceField {
      */
     MinimiseResult MinimiseUFF(const Molecule &molecule, const MinimiseSettings &settings = {},
                                std::ostream *console = nullptr, const DH::Thread *thread = nullptr);
+    //
+    /**
+     * Relaxes a geometry with UFF using the given topology (e.g. from ForceField::BuildTopology) instead of
+     * perceiving one, optionally holding some atoms fixed
+     * @param fixed Empty, or one flag per atom: true atoms are not moved
+     */
+    MinimiseResult MinimiseUFF(const Molecule &molecule, Topology topology, const MinimiseSettings &settings,
+                               const std::vector<bool> &fixed = {}, std::ostream *console = nullptr,
+                               const DH::Thread *thread = nullptr);
     //
     //
 }

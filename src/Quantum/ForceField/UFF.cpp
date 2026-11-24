@@ -231,16 +231,66 @@ namespace SCESS::ForceField {
         return 0.0;
     }
     //
-    Topology PerceiveTopology(const Molecule &molecule) {
-        const size_t n = molecule.GetNoAtoms();
-        std::vector<int> Z(n);
-        std::vector<Vector3d> r(n);
-        for (size_t a = 0; a < n; a++) {
-            Z[a] = molecule.GetAtom(a).GetCharge();
-            if (Z[a] < 1 || Z[a] > MAX_ELEMENT)
-                throw std::invalid_argument("UFF has no atom types for " + molecule.GetAtom(a).GetAtomSymbol());
-            r[a] = molecule.GetAtom(a).GetPos() / ANGSTROM_2_BOHR;
+    namespace {
+        //The atomic numbers of a molecule, checked to have UFF types
+        std::vector<int> CheckedElements(const Molecule &molecule) {
+            const size_t n = molecule.GetNoAtoms();
+            std::vector<int> Z(n);
+            for (size_t a = 0; a < n; a++) {
+                Z[a] = molecule.GetAtom(a).GetCharge();
+                if (Z[a] < 1 || Z[a] > MAX_ELEMENT)
+                    throw std::invalid_argument("UFF has no atom types for " + molecule.GetAtom(a).GetAtomSymbol());
+            }
+            return Z;
         }
+        //
+        //The bonds with atom1 < atom2, sorted, and the sorted neighbours of each atom; throws for a bond to an atom
+        //that is not in the molecule, of an atom to itself or given twice
+        std::vector<std::vector<size_t> > Normalise(std::vector<Bond> &bonds, size_t n) {
+            for (Bond &bond: bonds) {
+                if (bond.atom1 > bond.atom2)
+                    std::swap(bond.atom1, bond.atom2);
+                if (bond.atom2 >= n || bond.atom1 == bond.atom2)
+                    throw std::invalid_argument("A bond between atoms " + std::to_string(bond.atom1 + 1) + " and " +
+                                                std::to_string(bond.atom2 + 1) + " is not possible in a molecule of " +
+                                                std::to_string(n) + " atoms");
+            }
+            std::ranges::sort(bonds, [](const Bond &x, const Bond &y) {
+                return std::tie(x.atom1, x.atom2) < std::tie(y.atom1, y.atom2);
+            });
+            std::vector<std::vector<size_t> > neighbours(n);
+            for (size_t i = 0; i < bonds.size(); i++) {
+                if (i > 0 && bonds[i].atom1 == bonds[i - 1].atom1 && bonds[i].atom2 == bonds[i - 1].atom2)
+                    throw std::invalid_argument("The bond between atoms " + std::to_string(bonds[i].atom1 + 1) +
+                                                " and " + std::to_string(bonds[i].atom2 + 1) + " is given twice");
+                neighbours[bonds[i].atom1].push_back(bonds[i].atom2);
+                neighbours[bonds[i].atom2].push_back(bonds[i].atom1);
+            }
+            for (std::vector<size_t> &list: neighbours)
+                std::ranges::sort(list);
+            return neighbours;
+        }
+        //
+        std::unordered_map<uint64_t, size_t> IndexBonds(const std::vector<Bond> &bonds) {
+            std::unordered_map<uint64_t, size_t> index;
+            for (size_t i = 0; i < bonds.size(); i++)
+                index[BondKey(bonds[i].atom1, bonds[i].atom2)] = i;
+            return index;
+        }
+    }
+    //
+    Topology PerceiveTopology(const Molecule &molecule) {
+        std::vector<Bond> bonds = PerceiveBonds(molecule);
+        AssignBondOrders(molecule, bonds);
+        return BuildTopology(molecule, std::move(bonds));
+    }
+    //
+    std::vector<Bond> PerceiveBonds(const Molecule &molecule) {
+        const size_t n = molecule.GetNoAtoms();
+        const std::vector<int> Z = CheckedElements(molecule);
+        std::vector<Vector3d> r(n);
+        for (size_t a = 0; a < n; a++)
+            r[a] = molecule.GetAtom(a).GetPos() / ANGSTROM_2_BOHR;
 
         // -- Bonds from the distances --
         //Each candidate with its distance relative to the sum of the covalent radii
@@ -258,28 +308,28 @@ namespace SCESS::ForceField {
             }
         //Closest first, so a hydrogen (which takes one bond) keeps its closest partner
         std::ranges::sort(candidates, {}, &Candidate::relative);
-        Topology topology;
-        topology.neighbours.resize(n);
+        std::vector<Bond> bonds;
+        std::vector<size_t> count(n, 0);
         for (const Candidate &c: candidates) {
-            if ((Z[c.a] == 1 && !topology.neighbours[c.a].empty()) ||
-                (Z[c.b] == 1 && !topology.neighbours[c.b].empty()))
+            if ((Z[c.a] == 1 && count[c.a] > 0) || (Z[c.b] == 1 && count[c.b] > 0))
                 continue;
-            topology.neighbours[c.a].push_back(c.b);
-            topology.neighbours[c.b].push_back(c.a);
-            topology.bonds.push_back({std::min(c.a, c.b), std::max(c.a, c.b), 1.0});
+            count[c.a]++;
+            count[c.b]++;
+            bonds.push_back({std::min(c.a, c.b), std::max(c.a, c.b), 1.0});
         }
-        for (std::vector<size_t> &list: topology.neighbours)
-            std::ranges::sort(list);
-        std::ranges::sort(topology.bonds, [](const Bond &x, const Bond &y) {
-            return std::tie(x.atom1, x.atom2) < std::tie(y.atom1, y.atom2);
-        });
-        const auto &nb = topology.neighbours;
+        Normalise(bonds, n);
+        return bonds;
+    }
+    //
+    void AssignBondOrders(const Molecule &molecule, std::vector<Bond> &bonds) {
+        const size_t n = molecule.GetNoAtoms();
+        const std::vector<int> Z = CheckedElements(molecule);
+        const std::vector<std::vector<size_t> > nb = Normalise(bonds, n);
+        for (Bond &bond: bonds)
+            bond.order = 1.0;
         auto CN = [&](size_t a) { return nb[a].size(); };
-
-        std::unordered_map<uint64_t, size_t> bondIndex;
-        for (size_t i = 0; i < topology.bonds.size(); i++)
-            bondIndex[BondKey(topology.bonds[i].atom1, topology.bonds[i].atom2)] = i;
-        auto BondOf = [&](size_t a, size_t b) -> Bond & { return topology.bonds[bondIndex.at(BondKey(a, b))]; };
+        const std::unordered_map<uint64_t, size_t> bondIndex = IndexBonds(bonds);
+        auto BondOf = [&](size_t a, size_t b) -> Bond & { return bonds[bondIndex.at(BondKey(a, b))]; };
 
         // -- Bond orders: a Kekule structure from the valences --
         //The most bonds (counting multiplicity) of each atom; atoms other than H and the p block take single bonds
@@ -362,9 +412,29 @@ namespace SCESS::ForceField {
             if (expanded)
                 Match();
         }
+    }
+    //
+    Topology BuildTopology(const Molecule &molecule, std::vector<Bond> bonds) {
+        const size_t n = molecule.GetNoAtoms();
+        const std::vector<int> Z = CheckedElements(molecule);
+        for (const Bond &bond: bonds)
+            if (bond.order != 1.0 && bond.order != 1.5 && bond.order != 2.0 && bond.order != 3.0)
+                throw std::invalid_argument("A bond order of " + std::to_string(bond.order) +
+                                            " is not 1, 1.5 (aromatic), 2 or 3");
+        Topology topology;
+        topology.neighbours = Normalise(bonds, n);
+        topology.bonds = std::move(bonds);
+        const auto &nb = topology.neighbours;
+        auto CN = [&](size_t a) { return nb[a].size(); };
+        const std::unordered_map<uint64_t, size_t> bondIndex = IndexBonds(topology.bonds);
+        auto BondOf = [&](size_t a, size_t b) -> Bond & { return topology.bonds[bondIndex.at(BondKey(a, b))]; };
 
         // -- Aromatic 5 and 6 membered rings --
+        //Atoms with a bond given as aromatic are aromatic, as are the atoms of the Kekule rings below
         topology.aromatic.assign(n, false);
+        for (const Bond &bond: topology.bonds)
+            if (bond.order == 1.5)
+                topology.aromatic[bond.atom1] = topology.aromatic[bond.atom2] = true;
         const std::vector<std::vector<size_t> > rings = SmallRings(nb);
         std::vector<bool> inRing(n, false);
         for (const auto &ring: rings)

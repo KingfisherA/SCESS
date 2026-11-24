@@ -36,6 +36,10 @@ int RunMCSCFTests();
 // regression values (part of the regression tests; "SCESS test qed" runs them
 // alone). Returns the number of failures.
 int RunQEDTests();
+// The molecule editor's structures, hydrogens and fragments (part of the
+// regression tests; "SCESS test structure" runs them alone). Returns the
+// number of failures.
+int RunStructureTests();
 //
 //
 } // namespace SCESS::Tests

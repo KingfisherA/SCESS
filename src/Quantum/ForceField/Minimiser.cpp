@@ -182,11 +182,18 @@ namespace SCESS::ForceField {
     //
     MinimiseResult MinimiseUFF(const Molecule &molecule, const MinimiseSettings &settings, std::ostream *console,
                                const DH::Thread *thread) {
+        return MinimiseUFF(molecule, PerceiveTopology(molecule), settings, {}, console, thread);
+    }
+    //
+    MinimiseResult MinimiseUFF(const Molecule &molecule, Topology topology, const MinimiseSettings &settings,
+                               const std::vector<bool> &fixed, std::ostream *console, const DH::Thread *thread) {
         SCESS_PROFILE_SCOPE("ForceField/MinimiseUFF");
-        const UFF uff(molecule);
+        const UFF uff(molecule, std::move(topology));
         Minimiser minimiser([&uff](const VectorXd &x, VectorXd &gradient) {
             return uff.Energy(x, &gradient);
         }, UFF::Coordinates(molecule), settings);
+        if (!fixed.empty())
+            minimiser.SetFixedAtoms(fixed);
 
         MinimiseResult result;
         result.initialEnergy = minimiser.Energy();

@@ -34,6 +34,8 @@
 #include "Quantum/Integrals/IntegralsLibCint.h"
 #include "Quantum/Integrals/IntegralsLibInt.h"
 #include "Quantum/Molecule.h"
+#include "Quantum/Structure/Structure.h"
+#include "Tests.h"
 #include "Quantum/Optimise/GDIIS.h"
 #include "Quantum/Optimise/Gradients.h"
 #include "Quantum/QMC/QMC.h"
@@ -717,6 +719,18 @@ int RunForceFieldTests() {
         worstGradient = std::abs(numerical - gradient[i]);
         worstGradientName = ref.name;
       }
+    }
+
+    // The bonds as the molecule editor holds them (aromatic rings as 1.5
+    // orders) give the same atom types and energy as perceiving them
+    const Chem::Structure structure = Chem::Structure::FromMolecule(molecule);
+    const UFF fromBonds(molecule, structure.ToTopology());
+    if (fromBonds.GetTopology().types != uff.GetTopology().types ||
+        std::abs(fromBonds.Energy(x) * KCAL_PER_MOL_PER_HARTREE - energy) > 1e-9) {
+      fmt::print(fg(fmt::color::crimson),
+                 "  [FAIL] {}: the editor's bonds give other UFF types or "
+                 "energy\n", ref.name);
+      gFailures++;
     }
 
     const MinimiseResult minimum = MinimiseUFF(molecule, tight);
@@ -1996,6 +2010,9 @@ int RunRegressionTests() {
   RunQEDTests();
 
   RunForceFieldTests();
+
+  // These count their failures separately
+  gFailures += RunStructureTests();
 
   if (gFailures == 0)
     fmt::print(fg(fmt::color::green), "\nAll regression tests passed\n");

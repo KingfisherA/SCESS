@@ -7,6 +7,7 @@ add_executable(SCESS
   ${SCESS_SRC_DIR}/SCESS/TestEinsum.cpp
   ${SCESS_SRC_DIR}/SCESS/Tests.cpp
   ${SCESS_SRC_DIR}/SCESS/Tests.h
+  ${SCESS_SRC_DIR}/SCESS/TestsStructure.cpp
 )
 scess_target_defaults(SCESS)
 
