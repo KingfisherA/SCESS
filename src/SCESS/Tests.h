@@ -32,6 +32,10 @@ int RunForceFieldTests();
 // regression tests; "SCESS test cas" runs them alone). Returns the number of
 // failures.
 int RunMCSCFTests();
+// The DHF QED potentials against exact results, the published tables and
+// regression values (part of the regression tests; "SCESS test qed" runs them
+// alone). Returns the number of failures.
+int RunQEDTests();
 //
 //
 } // namespace SCESS::Tests

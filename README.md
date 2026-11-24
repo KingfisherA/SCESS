@@ -26,6 +26,10 @@ viewer to explore the solutions. It is made up of:
           (SS|SS) integrals and a point or Gaussian (Visscher-Dyall) nucleus. It is Kramers-unrestricted, the
           relativistic analogue of UHF, so open shells are allowed (`DHF`, or `UDHF`/`DUHF`, on the command line).
           The spinor integrals come from [libcint](https://github.com/sunqm/libcint) and are held in memory
+        - Optional effective QED potentials in the DHF reference: Uehling vacuum polarisation (with an optional
+          Wichmann-Kroll term) and the electron self-energy as either the Flambaum-Ginges radiative potential or
+          the Shabaev-Tupitsyn-Yerokhin model QED operator. The first order energies are reported, and the spinors
+          are then relaxed with the potentials in the Fock matrix (used by the DC methods) unless `--qed-relax off`
     - Relativistic correlation methods on the DHF reference, over the positive energy spinors (no-pair
       approximation): DC-MP2, DC-CCSD and DC-CCSD(T), with an optional frozen core and virtual energy cutoff
     - Correlation methods:
@@ -134,6 +138,9 @@ can be moved anywhere and started from Finder. The bundle is ad-hoc signed.
 ./build/SCESS/SCESS DHF Xe x2c-SVPall --nucleus gaussian            # Dirac-Hartree-Fock (also --ssss off)
 ./build/SCESS/SCESS DHF "Hydrogen Bromide.xyz" sto-3g               # any .xyz file, or one in Assets/Molecules
 ./build/SCESS/SCESS DC_CCSD_T Ar x2c-SVPall --frozen 10             # DC-CCSD(T) with the 1s2s2p frozen (also --vcut)
+./build/SCESS/SCESS DHF Xe x2c-SVPall --nucleus gaussian --qed-vp uehling+wk --qed-se sty   # DHF + QED, relaxed
+./build/SCESS/SCESS DC_CCSD Xe x2c-SVPall --qed-vp uehling --qed-se fg --qed-relax off      # first order QED only
+./build/SCESS/SCESS test qed                                        # only the QED regression tests
 ./build/SCESS/SCESS MP2 NH3 6-31G --opt --convergence tight         # loose, normal (default), tight or verytight
 ./build/SCESS/SCESS MP2 rough.xyz sto-3g --opt --preopt             # relax with UFF first, then optimise with MP2
 ./build/SCESS/SCESS test uff                                        # only the (fast) force field regression tests
@@ -202,7 +209,41 @@ Dirac-Hartree-Fock builds its small component basis from the large component (ki
 basis set contracts the small component too. For heavy atoms the energy then lies below the basis set limit (Xe /
 x2c-SVPall is about 90 hartrees below the numerical Dirac-Hartree-Fock energy, exactly as in PySCF); uncontracted
 basis sets avoid this but quickly outgrow the in-core integrals, which need 3 x 16 n^4 bytes for n spinor functions
-(16 GB at most, or `SCESS_DHF_MAX_GB`). F12 methods need a complementary auxiliary
+(16 GB at most, or `SCESS_DHF_MAX_GB`).
+
+The QED potentials of DHF (`--qed-vp off|uehling|uehling+wk`, `--qed-se off|fg|sty`, `--qed-relax on|off`, or the
+QED rows of the viewer's setup panel) are one electron operators of each nucleus, added to the Dirac-Coulomb core
+Hamiltonian:
+
+- **VP**: the Uehling potential, convolved with the Gaussian charge distribution for a Gaussian nucleus, plus
+  optionally the simple Wichmann-Kroll potential of Flambaum and Ginges (PRA 72, 052115 (2005), Eq. 12, with their
+  factor 2/3). VP applies to every nucleus.
+- **SE, `fg`**: the Flambaum-Ginges radiative potential (high- and low-frequency electric form factor terms and the
+  magnetic form factor term, which couples the large and small components).
+- **SE, `sty`**: the model QED operator of Shabaev, Tupitsyn and Yerokhin (PRA 88, 012513 (2013)). It is a
+  semilocal potential plus projectors on hydrogen-like ns (n <= 3), np and nd (n <= 4) states. These reproduce the
+  paper's tabulated hydrogen-like SE matrix elements, using the point or extended-nucleus tables to match the
+  nuclear model. `Scripts/verification/sty_tables.py` extracts the tables from the arXiv PDF into
+  `src/Quantum/HF/QED/QEDSTYData.cpp`.
+- **Z range**: SE applies to the nuclei with 10 <= Z (and Z <= 120 for `sty`); it is negligible for lighter ones.
+
+How the potentials are applied:
+
+- The hydrogen-like states, A_kappa and B_ik of the model operator come from a radial Dirac solver in the same
+  nuclear model.
+- The matrices are integrated on spheres around the nuclei: Gauss-Legendre in ln r, Lebedev's 194 point grid, and
+  Becke's partition for the local terms.
+- They are projected onto the positive energy spinors of the converged DHF, as the effective QED Hamiltonian
+  acts in the no-pair space. Without this projection, relaxation mixes in the negative energy states and raises
+  the energy, by 0.17 Eh for Xe with the model operator.
+- DHF reports the first order energy of each term, tr(V D). It then converges again with the potentials in the
+  Fock matrix and reports the relaxation energy. `E(DHF)` and the DC totals include the QED energy.
+
+The QED corrections come from the core spinors close to the nucleus, which is exactly where a contracted basis set
+prolapses. With x2c-SVPall the Xe 1s spinor has an Uehling shift 1.7 times that of the hydrogen-like 1s, and the FG
+and STY self-energies differ by a factor of 3. A warning is printed in that case. Quantitative QED energies need an
+uncontracted basis set: in one, the grid matrices reproduce the radial expectation values of the hydrogen-like
+states (`SCESS test qed`). F12 methods need a complementary auxiliary
 basis set: pass `--CABS` to the command line driver, or choose one in the viewer when an F12 method is selected. By
 default the matching OptRI set is used (`cc-pVXZ-F12` → `cc-pVXZ-F12-OptRI`, `cc-pVXZ` and `aug-cc-pVXZ` →
 `aug-cc-pVXZ-OptRI`). Any basis set can be used as the CABS; the OBS is projected out of the union of the two.

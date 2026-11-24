@@ -96,6 +96,25 @@ namespace SCESS::Integrals::LibCint {
         return bas[BAS_SLOTS * shell + ANG_OF];
     }
 
+    int CintBasis::AtomCharge(int atom) const {
+        return atm[ATM_SLOTS * atom + CHARGE_OF];
+    }
+
+    Vector3d CintBasis::AtomCentre(int atom) const {
+        const double *r = env.data() + atm[ATM_SLOTS * atom + PTR_COORD];
+        return {r[0], r[1], r[2]};
+    }
+
+    double CintBasis::AtomNuclearExponent(int atom) const {
+        if (atm[ATM_SLOTS * atom + NUC_MOD_OF] != GAUSSIAN_NUC)
+            return 0.0;
+        return env[atm[ATM_SLOTS * atom + PTR_ZETA]];
+    }
+
+    int CintBasis::ShellAtom(int shell) const {
+        return bas[BAS_SLOTS * shell + ATOM_OF];
+    }
+
     int CintBasis::NumPrimitives(int shell) const {
         return bas[BAS_SLOTS * shell + NPRIM_OF];
     }
@@ -127,7 +146,11 @@ namespace SCESS::Integrals::LibCint {
     CintBasis BuildCintBasis(const BasisSet &basisSet, const Molecule &mol, NuclearModel nuclearModel) {
         if (!basisSet.HasShells())
             throw std::invalid_argument("Dirac-Hartree-Fock needs a basis set loaded from a basis set file");
-
+        return BuildCintBasis(basisSet.GetShells(), mol, nuclearModel);
+    }
+    //
+    CintBasis BuildCintBasis(const std::vector<libint2::Shell> &shells, const Molecule &mol,
+                             NuclearModel nuclearModel) {
         CintBasis basis;
         basis.nuclearModel = nuclearModel;
         basis.env.assign(PTR_ENV_START, 0.0);
@@ -157,7 +180,7 @@ namespace SCESS::Integrals::LibCint {
         };
 
         basis.shellOffsets.push_back(0);
-        for (const libint2::Shell &shell: basisSet.GetShells()) {
+        for (const libint2::Shell &shell: shells) {
             if (shell.contr.size() != 1)
                 throw std::logic_error("Expected the general contractions to be split into separate shells");
             const int l = shell.contr[0].l;

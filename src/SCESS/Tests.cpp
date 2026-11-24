@@ -1,4 +1,5 @@
 #include <iostream>
+#include <numbers>
 #include <string>
 
 #include "Resources/AssetFolder.h"
@@ -21,6 +22,10 @@
 #include "Quantum/F12/F12.h"
 #include "Quantum/F12_QMC/F12_QMC.h"
 #include "Quantum/HF/DHF.h"
+#include "Quantum/HF/QED/QED.h"
+#include "Quantum/HF/QED/QEDHydrogenic.h"
+#include "Quantum/HF/QED/QEDRadial.h"
+#include "Quantum/HF/QED/QEDSTYData.h"
 #include "Quantum/HF/SpinorGrid.h"
 #include "Quantum/Integrals/Grid/MolGrid.h"
 #include "Quantum/HF/HF.h"
@@ -170,6 +175,17 @@ constexpr double O2_DZ_ROHF = -149.6080844831;
 constexpr double O2_DZ_CASSCF_8_6 = -149.7086731933;
 // O2 / STO-3G triplet full CI (M_s = 1)
 constexpr double O2_STO3G_FCI_TRIPLET = -147.7440354424;
+// DHF QED regression values (SCESS, Gaussian nucleus, (SS|SS) included;
+// the physics is checked against the published tables in RunQEDTests). Xe /
+// x2c-SVPall: first order energies of the DHF density and the relaxed energies.
+constexpr double Xe_X2C_QED_E1_UEHLING = -1.0555359408;
+constexpr double Xe_X2C_QED_E1_WK = 0.0204389294;
+constexpr double Xe_X2C_QED_E1_FG = 8.2040304293;
+constexpr double Xe_X2C_QED_E1_STY = 2.8122515159;
+constexpr double Xe_X2C_DHF_QED_UEHLING_WK_STY = -7534.1377758725;
+// HBr / x2c-SVPall (1.414 Angstrom), Uehling + Flambaum-Ginges, relaxed
+constexpr double HBr_X2C_DHF_QED_UEHLING_FG = -2603.6266029083;
+constexpr double HBr_X2C_DC_MP2_QED_UEHLING_FG = -0.2802805190;
 } // namespace Reference
 //
 static int gFailures = 0;
@@ -992,6 +1008,329 @@ int RunMCSCFTests() {
   return gFailures - before;
 }
 //
+// The effective QED potentials of DHF: the radial functions against exact
+// results and the published tables (Shabaev, Tupitsyn and Yerokhin, PRA 88,
+// 012513 (2013); Flambaum and Ginges, PRA 72, 052115 (2005)), their molecular
+// grid matrices against the radial ones, and DHF + QED regression values
+int RunQEDTests() {
+  using namespace Integrals::LibCint;
+  namespace Q = HF::QED;
+  const int failuresBefore = gFailures;
+  const double c = HF::SPEED_OF_LIGHT;
+  auto Density = [](const Q::HydrogenicState &s) {
+    return [&s](double r) { return s.P(r) * s.P(r) + s.Q(r) * s.Q(r); };
+  };
+  auto Gaussian = [](int Z) {
+    return Q::Nucleus{Z, Eigen::Vector3d::Zero(), GaussianNucleusExponent(Z)};
+  };
+
+  fmt::print(fmt::emphasis::bold,
+             "\n--- QED: radial Dirac states and potentials ---\n");
+  {
+    // The radial Dirac solver against the exact Dirac-Coulomb energies
+    const Q::Nucleus xenon{54};
+    for (const auto &[kappa, n, name] :
+         {std::tuple{-1, 1, "1s"}, {-1, 2, "2s"}, {1, 2, "2p1/2"},
+          {-2, 2, "2p3/2"}, {-3, 3, "3d5/2"}}) {
+      const auto states = Q::SolveHydrogenic(xenon, kappa, n - Q::KappaL(kappa));
+      const double exact = Q::DiracCoulombEnergy(54, n, kappa);
+      CheckEnergy(fmt::format("Xe53+ (point) {} Dirac energy", name).c_str(),
+                  states.back().energy, exact, 1e-9 * std::abs(exact));
+    }
+
+    // Uehling shift of H 1s: -(Z^4/(pi c^3)) [4/15 - (5 pi/48) Z/c] to
+    // second order in Z alpha (the next term is O((Z alpha)^2 ln))
+    const Q::Nucleus hydrogen{1};
+    const auto h1s = Q::SolveHydrogenic(hydrogen, -1, 1)[0];
+    const double uehling = Q::RadialIntegral(hydrogen, [&](double r) {
+      return Q::Uehling(hydrogen, r) * Density(h1s)(r);
+    });
+    const double expansion = -1.0 / (std::numbers::pi * c * c * c) *
+                             (4.0 / 15.0 - 5.0 * std::numbers::pi / 48.0 / c);
+    CheckEnergy("H 1s Uehling shift / its Z alpha expansion",
+                uehling / expansion, 1.0, 1e-3);
+
+    // The tabulated potentials against the direct quadrature, and the
+    // Gaussian nucleus Uehling potential against the point one well outside
+    // the nucleus
+    const Q::Nucleus xePoint{54}, xeGauss = Gaussian(54);
+    const Q::NucleusPotentials point(xePoint), gauss(xeGauss);
+    double worst = 0.0;
+    for (double r : {1e-5, 1e-4, 1e-3, 1e-2}) {
+      worst = std::max(worst, std::abs(point.Uehling(r) / Q::Uehling(xePoint, r) - 1));
+      worst = std::max(worst, std::abs(gauss.Uehling(r) / Q::Uehling(xeGauss, r) - 1));
+      worst = std::max(worst, std::abs(gauss.FlambaumGingesLocal(r) /
+                                        (Q::FlambaumGingesElectric(xeGauss, r) +
+                                         Q::FlambaumGingesLowFrequency(xeGauss, r)) - 1));
+      worst = std::max(worst, std::abs(gauss.FlambaumGingesMagneticDerivative(r) /
+                                        Q::FlambaumGingesMagneticDerivative(xeGauss, r) - 1));
+    }
+    CheckEnergy("Xe tabulated / direct QED potentials, max rel. diff", worst,
+                0.0, 1e-8);
+    CheckEnergy("Xe Gaussian / point nucleus Uehling at r = 0.01 bohr",
+                gauss.Uehling(0.01) / point.Uehling(0.01), 1.0, 5e-4);
+
+    // Table interpolation: exact at the tabulated Z, smooth between them
+    CheckEnergy("STY F_11(Z = 50), extended nucleus",
+                Q::STYSelfEnergyF(Q::STYSymmetry::S, 1, 1, 50, true), 1.8633,
+                1e-12);
+    CheckEnergy("STY F_11(Z = 54) interpolated, point nucleus",
+                Q::STYSelfEnergyF(Q::STYSymmetry::S, 1, 1, 54, false),
+                0.8 * 1.7648 + 0.2 * 1.8643, 2e-3);
+  }
+
+  fmt::print(fmt::emphasis::bold,
+             "\n--- QED: STY model operator and FG radiative potential ---\n");
+  {
+    // The model operator reproduces the tabulated matrix elements it is
+    // built from
+    const Q::STYModel xe(Gaussian(54));
+    double worst = 0.0;
+    for (const auto &s : xe.Symmetries())
+      for (const auto &state : s.states)
+        worst = std::max(worst, std::abs(xe.Expectation(state) /
+                                         xe.ExactMatrixElement(s, state.n, state.n) - 1));
+    CheckEnergy("Xe STY model: defining states, max rel. diff", worst, 0.0,
+                1e-9);
+
+    // STY Table VI: the model operator F of the H-like 4s, 5s, 5p and 5d
+    // states (extended nucleus), quoted to 0.01
+    const std::vector<std::pair<int, std::array<double, 6>>> tableVI = {
+        {10, {4.96, 4.96, -0.10, 0.15, -0.05, 0.05}},
+        {20, {3.57, 3.57, -0.08, 0.16, -0.05, 0.05}},
+        {40, {2.51, 2.50, 0.00, 0.21, -0.04, 0.06}},
+        {60, {2.13, 2.12, 0.11, 0.26, -0.04, 0.06}},
+        {83, {2.08, 2.05, 0.29, 0.33, -0.03, 0.07}}};
+    const std::array<std::pair<int, int>, 6> states = {
+        {{-1, 4}, {-1, 5}, {1, 5}, {-2, 5}, {2, 5}, {-3, 5}}};
+    for (const auto &[Z, F] : tableVI) {
+      const Q::Nucleus nucleus = Gaussian(Z);
+      const Q::STYModel model(nucleus);
+      double worstF = 0.0;
+      for (size_t k = 0; k < states.size(); k++) {
+        const auto [kappa, n] = states[k];
+        const auto state =
+            Q::SolveHydrogenic(nucleus, kappa, n - Q::KappaL(kappa)).back();
+        const double value =
+            model.Expectation(state) / Q::SelfEnergyUnit(Z, n, n);
+        worstF = std::max(worstF, std::abs(value - F[k]));
+      }
+      CheckEnergy(fmt::format("STY Table VI, Z = {}: max |F - F(paper)|", Z).c_str(),
+                  worstF, 0.0, 0.0101);
+    }
+
+    // FG Table 1: (Sigma - g - f - l) / (Sigma - g) in per cent for the
+    // H-like 5s, 5p1/2 and 5p3/2 states (point nucleus), with the exact
+    // Sigma of the STY tables
+    const double table1[3][11] = {
+        {0.0, 0.4, 0.5, 0.3, 0.0, -0.2, -0.2, 0.0, 0.1, 0.1, 0.0},
+        {-0.8, -3.6, -2.8, -1.8, -1.1, -0.7, -0.3, 0.1, 0.8, 1.8, 3.3},
+        {-2.5, -8.3, -8.9, -7.3, -5.2, -3.1, -1.1, 0.4, 1.4, 1.7, 0.8}};
+    double worstFG = 0.0;
+    for (int z = 0; z < 11; z++) {
+      const int Z = 10 * (z + 1);
+      const Q::Nucleus nucleus{Z};
+      const Q::NucleusPotentials potentials(nucleus);
+      const Q::STYModel model(nucleus);
+      for (int k = 0; k < 3; k++) {
+        const int kappa = k == 0 ? -1 : (k == 1 ? 1 : -2);
+        const auto state = Q::SolveHydrogenic(nucleus, kappa, k == 0 ? 5 : 4).back();
+        const double local = Q::RadialIntegral(nucleus, [&](double r) {
+          return potentials.FlambaumGingesLocal(r) * Density(state)(r);
+        });
+        const double magnetic = Q::RadialIntegral(nucleus, [&](double r) {
+          return 2.0 * potentials.FlambaumGingesMagneticDerivative(r) *
+                 state.P(r) * state.Q(r);
+        });
+        const Q::STYModel::Symmetry *symmetry = nullptr;
+        for (const auto &s : model.Symmetries())
+          if (s.kappa == kappa)
+            symmetry = &s;
+        const double exact = model.ExactMatrixElement(*symmetry, 5, 5);
+        const double percent =
+            100.0 * (exact - local - magnetic) / (exact - magnetic);
+        worstFG = std::max(worstFG, std::abs(percent - table1[k][z]));
+      }
+    }
+    CheckEnergy("FG Table 1 (5s, 5p, Z = 10-110): max |diff| in per cent",
+                worstFG, 0.0, 0.3);
+  }
+
+  fmt::print(fmt::emphasis::bold, "\n--- QED: molecular grid matrices ---\n");
+  {
+    // The nuclear attraction on the QED grid against libcint (the LL and SS
+    // blocks and their 1/4c^2): a single atom, and two atoms (Becke cells;
+    // limited by the angular grid at the other nucleus)
+    auto CheckGrid = [](const char *label, const Molecule &mol,
+                        double tolerance) {
+      const BasisSet basis("x2c-SVPall", mol);
+      auto cint = std::make_shared<const CintBasis>(
+          BuildCintBasis(basis, mol, NuclearModel::Gaussian));
+      const Eigen::Index n = cint->n2c;
+      const double c = HF::SPEED_OF_LIGHT;
+      const Eigen::MatrixXcd V = SpinorOneElectron(*cint, OneElectron::Nuclear);
+      const Eigen::MatrixXcd W =
+          SpinorOneElectron(*cint, OneElectron::SpNucSp) / (4.0 * c * c);
+      const Eigen::MatrixXcd G = HF::GridNuclearAttraction(cint);
+      const double diff = std::max(
+          (G.topLeftCorner(n, n) - V).cwiseAbs().maxCoeff() / V.cwiseAbs().maxCoeff(),
+          (G.bottomRightCorner(n, n) - W).cwiseAbs().maxCoeff() / W.cwiseAbs().maxCoeff());
+      CheckEnergy(label, diff, 0.0, tolerance);
+    };
+    CheckGrid("Xe / x2c-SVPall grid V_nuc (LL, SS), max rel. diff",
+              Molecule::GenerateXenonAtom(), 1e-10);
+    CheckGrid("HBr / x2c-SVPall grid V_nuc (LL, SS), max rel. diff",
+              Molecule({Atom("Br", Eigen::Vector3d::Zero()),
+                        Atom("H", Eigen::Vector3d(0.0, 0.0, 1.414) * ANGSTROM_2_BOHR)}),
+              1e-5);
+
+    // Xe53+ in an uncontracted even-tempered basis: the expectation values
+    // of the grid matrices in the one electron Dirac states of the basis
+    // against the radial ones (limited by the basis)
+    const Molecule xenon = Molecule::GenerateXenonAtom();
+    std::vector<libint2::Shell> shells;
+    auto Add = [&](int l, double from, double to, double beta) {
+      for (double a = from; a < to; a *= beta)
+        shells.push_back(libint2::Shell{{a}, {{l, true, {1.0}}}, {{0.0, 0.0, 0.0}}});
+    };
+    const double Z2 = 54.0 * 54.0;
+    Add(0, 1e-2 * Z2, 1e7 * Z2, 2.2);
+    Add(1, 1e-2 * Z2, 1e5 * Z2, 2.4);
+    Add(2, 1e-2 * Z2, 1e3 * Z2, 2.6);
+    auto cint = std::make_shared<const CintBasis>(
+        BuildCintBasis(shells, xenon, NuclearModel::Gaussian));
+    const Eigen::Index n = cint->n2c;
+    const Eigen::MatrixXcd spsp = SpinorOneElectron(*cint, OneElectron::SpSp);
+    Eigen::MatrixXcd S = Eigen::MatrixXcd::Zero(2 * n, 2 * n), H(2 * n, 2 * n);
+    S.topLeftCorner(n, n) = SpinorOneElectron(*cint, OneElectron::Overlap);
+    S.bottomRightCorner(n, n) = spsp / (4.0 * c * c);
+    H.topLeftCorner(n, n) = SpinorOneElectron(*cint, OneElectron::Nuclear);
+    H.topRightCorner(n, n) = H.bottomLeftCorner(n, n) = 0.5 * spsp;
+    H.bottomRightCorner(n, n) =
+        SpinorOneElectron(*cint, OneElectron::SpNucSp) / (4.0 * c * c) - 0.5 * spsp;
+    const Eigen::GeneralizedSelfAdjointEigenSolver<Eigen::MatrixXcd> eig(H, S);
+
+    HF::QEDOptions options;
+    options.vacuumPolarisation = HF::QEDVacuumPolarisation::UehlingWichmannKroll;
+    options.selfEnergy = HF::QEDSelfEnergy::FlambaumGinges;
+    const HF::QEDOperator fg = HF::BuildQEDOperator(cint, options);
+    options.selfEnergy = HF::QEDSelfEnergy::ModelOperator;
+    const HF::QEDOperator sty = HF::BuildQEDOperator(cint, options);
+    const Q::Nucleus nucleus = Gaussian(54);
+    const Q::NucleusPotentials potentials(nucleus);
+    const Q::STYModel model(nucleus);
+    for (const auto &[kappa, index, name] :
+         {std::tuple{-1, 0, "1s"}, {-1, 1, "2s"}, {1, 0, "2p1/2"}, {-2, 0, "2p3/2"}}) {
+      const auto state = Q::SolveHydrogenic(nucleus, kappa, index + 1)[index];
+      Eigen::Index best = 0;
+      for (Eigen::Index i = 0; i < eig.eigenvalues().size(); i++)
+        if (std::abs(eig.eigenvalues()(i) - state.energy) <
+            std::abs(eig.eigenvalues()(best) - state.energy))
+          best = i;
+      const Eigen::VectorXcd v = eig.eigenvectors().col(best);
+      auto Grid = [&](const Eigen::MatrixXcd &M) {
+        return (v.adjoint() * M * v)(0, 0).real();
+      };
+      const double vp = Q::RadialIntegral(nucleus, [&](double r) {
+        return (potentials.Uehling(r) + potentials.WichmannKroll(r)) * Density(state)(r);
+      });
+      const double fgSE = Q::RadialIntegral(nucleus, [&](double r) {
+        return potentials.FlambaumGingesLocal(r) * Density(state)(r) +
+               2.0 * potentials.FlambaumGingesMagneticDerivative(r) * state.P(r) * state.Q(r);
+      });
+      const double stySE = model.Expectation(state);
+      CheckEnergy(fmt::format("Xe53+ {} grid / radial VP", name).c_str(),
+                  Grid(fg.VP) / vp, 1.0, 1e-3);
+      CheckEnergy(fmt::format("Xe53+ {} grid / radial FG SE", name).c_str(),
+                  Grid(fg.SE) / fgSE, 1.0, 1e-3);
+      CheckEnergy(fmt::format("Xe53+ {} grid / radial STY SE", name).c_str(),
+                  Grid(sty.SE) / stySE, 1.0, 2e-3);
+    }
+  }
+
+  fmt::print(fmt::emphasis::bold, "\n--- QED: DHF + QED ---\n");
+  {
+    // Xe / x2c-SVPall (a contracted basis: the core is prolapsed, so these
+    // are regression values only), one set of integrals for every run
+    const Molecule xenon = Molecule::GenerateXenonAtom();
+    const BasisSet basis("x2c-SVPall", xenon);
+    auto cint = std::make_shared<const CintBasis>(
+        BuildCintBasis(basis, xenon, NuclearModel::Gaussian));
+    const HF::DiracInts ints = HF::EvaluateDiracIntegrals(*cint, true);
+    auto Run = [&](HF::QEDVacuumPolarisation vp, HF::QEDSelfEnergy se,
+                   bool relax, bool projection = true, int radialPoints = 200) {
+      HF::DHFOptions options;
+      options.nuclearModel = NuclearModel::Gaussian;
+      options.convergeLimit = 1e-11;
+      options.qed.vacuumPolarisation = vp;
+      options.qed.selfEnergy = se;
+      options.qed.relax = relax;
+      options.qed.positiveProjection = projection;
+      options.qed.radialPoints = radialPoints;
+      std::stringstream ss;
+      return HF::DHF(ints, cint, xenon.GetNoElectrons(), 0.0, options, nullptr, &ss);
+    };
+    using VP = HF::QEDVacuumPolarisation;
+    using SE = HF::QEDSelfEnergy;
+    const HF::DHF_Wfn fg = Run(VP::UehlingWichmannKroll, SE::FlambaumGinges, false);
+    CheckEnergy("Xe / x2c-SVPall E1(Uehling + WK)", fg.qed.E1_VP,
+                Reference::Xe_X2C_QED_E1_UEHLING + Reference::Xe_X2C_QED_E1_WK, 1e-8);
+    CheckEnergy("Xe / x2c-SVPall E1(WK)", fg.qed.E1_WK,
+                Reference::Xe_X2C_QED_E1_WK, 1e-9);
+    CheckEnergy("Xe / x2c-SVPall E1(SE, FG)", fg.qed.E1_SE,
+                Reference::Xe_X2C_QED_E1_FG, 1e-8);
+    CheckEnergy("Xe / x2c-SVPall first order E(DHF) + E1(QED)", fg.E_DHF,
+                fg.qed.E_NoQED + fg.qed.E1(), 1e-10);
+    // The radial grid is converged
+    const HF::DHF_Wfn fine = Run(VP::UehlingWichmannKroll, SE::FlambaumGinges, false, true, 300);
+    CheckEnergy("Xe / x2c-SVPall E1(QED), 300 / 200 radial points",
+                fine.qed.E1(), fg.qed.E1(), 1e-8);
+
+    const HF::DHF_Wfn sty = Run(VP::UehlingWichmannKroll, SE::ModelOperator, true);
+    CheckEnergy("Xe / x2c-SVPall E1(SE, STY)", sty.qed.E1_SE,
+                Reference::Xe_X2C_QED_E1_STY, 1e-8);
+    CheckEnergy("Xe / x2c-SVPall E(DHF + Uehling + WK + STY), relaxed",
+                sty.E_DHF, Reference::Xe_X2C_DHF_QED_UEHLING_WK_STY, 1e-8);
+    // Relaxing within the electronic spinors lowers the energy (the
+    // projection leaves the first order energy unchanged)
+    CheckEnergy("Xe / x2c-SVPall E(QED relaxation) <= 0",
+                std::max(sty.qed.E_relaxation, 0.0), 0.0, 1e-12);
+    const HF::DHF_Wfn unprojected =
+        Run(VP::UehlingWichmannKroll, SE::ModelOperator, false, false);
+    CheckEnergy("Xe / x2c-SVPall E1(QED) without the positive energy projection",
+                unprojected.qed.E1(), sty.qed.E1(), 1e-9);
+
+    // HBr: two atoms (H has VP but no SE), relaxed QED in DC-MP2. The
+    // relaxed Fock matrix gives E(DHF) back from the spinor integrals.
+    const Molecule hbr({Atom("Br", Eigen::Vector3d::Zero()),
+                        Atom("H", Eigen::Vector3d(0.0, 0.0, 1.414) * ANGSTROM_2_BOHR)});
+    HF::DHFOptions options;
+    options.nuclearModel = NuclearModel::Gaussian;
+    options.convergeLimit = 1e-11;
+    options.qed.vacuumPolarisation = VP::Uehling;
+    options.qed.selfEnergy = SE::FlambaumGinges;
+    std::stringstream ss;
+    HF::DiracInts hbrInts;
+    const HF::DHF_Wfn dhf = HF::DHF(hbr, BasisSet("x2c-SVPall", hbr), options,
+                                    nullptr, &ss, &hbrInts);
+    CheckEnergy("HBr / x2c-SVPall E(DHF + Uehling + FG), relaxed", dhf.E_DHF,
+                Reference::HBr_X2C_DHF_QED_UEHLING_FG, 1e-8);
+    const DC::SpinorIntegrals spinorInts = DC::MakeSpinorIntegrals(hbrInts, dhf, {});
+    DC::Complex e = 0.0;
+    for (Eigen::Index i = 0; i < spinorInts.nOcc; i++) {
+      e += spinorInts.fock(i, i);
+      for (Eigen::Index j = 0; j < spinorInts.nOcc; j++)
+        e -= 0.5 * spinorInts.oooo(i, j, i, j);
+    }
+    CheckEnergy("HBr / x2c-SVPall E(DHF + QED) from the spinor integrals",
+                e.real() + dhf.Vnn, dhf.E_DHF, 1e-9);
+    CheckEnergy("HBr / x2c-SVPall E(DC-MP2 correlation), relaxed QED",
+                DC::MP2(spinorInts), Reference::HBr_X2C_DC_MP2_QED_UEHLING_FG, 1e-8);
+  }
+
+  return gFailures - failuresBefore;
+}
+//
 int RunRegressionTests() {
   gFailures = 0;
 
@@ -1653,6 +1992,8 @@ int RunRegressionTests() {
             Reference::Li_DZ_DC_MP2, Reference::Li_DZ_DC_CCSD,
             Reference::Li_DZ_DC_T, Reference::Li_DZ_DHF);
   }
+
+  RunQEDTests();
 
   RunForceFieldTests();
 

@@ -8,6 +8,10 @@ namespace DH {
     class Thread;
 }
 
+namespace libint2 {
+    struct Shell;
+}
+
 namespace SCESS {
     class BasisSet;
     class Molecule;
@@ -45,15 +49,23 @@ namespace SCESS::Integrals::LibCint {
         [[nodiscard]] int ShellSize(int shell) const { return shellOffsets[shell + 1] - shellOffsets[shell]; }
         [[nodiscard]] int AngularMomentum(int shell) const;
         [[nodiscard]] int NumPrimitives(int shell) const;
+        [[nodiscard]] int ShellAtom(int shell) const;
         [[nodiscard]] Eigen::Vector3d Centre(int shell) const;
         //libcint's normalised contraction coefficients (primitive normalisation included) and the exponents
         [[nodiscard]] const double *Exponents(int shell) const;
         [[nodiscard]] const double *Coefficients(int shell) const;
+        //The nuclear charge, position and Gaussian nucleus exponent (0 for a point nucleus) of an atom
+        [[nodiscard]] int AtomCharge(int atom) const;
+        [[nodiscard]] Eigen::Vector3d AtomCentre(int atom) const;
+        [[nodiscard]] double AtomNuclearExponent(int atom) const;
     };
     //
     //The shells of the basis set (contracted as in the basis set file), renormalised in libcint's convention. The
     //spinor functions are always built from pure angular functions, even where the basis set uses Cartesian shells.
     CintBasis BuildCintBasis(const BasisSet &basisSet, const Molecule &mol, NuclearModel nuclearModel);
+    //The same from libint2 shells (each centred on an atom of mol, with one contraction)
+    CintBasis BuildCintBasis(const std::vector<libint2::Shell> &shells, const Molecule &mol,
+                             NuclearModel nuclearModel);
     //
     enum class OneElectron {
         //<i|j>

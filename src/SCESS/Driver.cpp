@@ -84,6 +84,30 @@ namespace SCESS::Driver {
         fmt::print("  E(UHF) = {} hartrees\n", uhfWfn.E_HF);
     }
     //
+    namespace {
+        //The Hamiltonian line of the DHF and DC summaries, and the QED breakdown of the reference energy
+        void PrintHamiltonian(const HF::DHFOptions &options) {
+            fmt::print("  Hamiltonian = Dirac-Coulomb{}, {} nucleus\n", options.includeSSSS ? "" : " without (SS|SS)",
+                       options.nuclearModel == Integrals::LibCint::NuclearModel::Gaussian ? "Gaussian" : "point");
+            if (options.qed.Any())
+                fmt::print("  QED = vacuum polarisation: {}, self-energy: {} ({})\n",
+                           HF::QEDName(options.qed.vacuumPolarisation), HF::QEDName(options.qed.selfEnergy),
+                           options.qed.relax ? "relaxed spinors" : "first order");
+        }
+
+        void PrintQED(const HF::DHF_QED &qed) {
+            if (!qed.included)
+                return;
+            fmt::print("  E(DHF without QED) = {:.12f} hartrees\n", qed.E_NoQED);
+            fmt::print("  E1(QED VP) = {:.12f} hartrees\n", qed.E1_VP);
+            if (qed.options.vacuumPolarisation == HF::QEDVacuumPolarisation::UehlingWichmannKroll)
+                fmt::print("    of which Wichmann-Kroll = {:.12f} hartrees\n", qed.E1_WK);
+            fmt::print("  E1(QED SE) = {:.12f} hartrees\n", qed.E1_SE);
+            if (qed.relaxed)
+                fmt::print("  E(QED relaxation) = {:.12f} hartrees\n", qed.E_relaxation);
+        }
+    }
+    //
     void DHF(const char *basisSetName, const Molecule &mol, const char *moleculeName,
              const HF::DHFOptions &options) {
         fmt::print(fmt::emphasis::bold, "--- Performing Dirac-Hartree-Fock calculation on {} ---\n",
@@ -97,9 +121,9 @@ namespace SCESS::Driver {
 
         fmt::print("\n\n--- Dirac-Hartree-Fock Single Point Energy ---\n");
         fmt::print("  Molecule = {}\n", moleculeName ? moleculeName : "unknown");
-        fmt::print("  Hamiltonian = Dirac-Coulomb{}, {} nucleus\n", options.includeSSSS ? "" : " without (SS|SS)",
-                   options.nuclearModel == Integrals::LibCint::NuclearModel::Gaussian ? "Gaussian" : "point");
-        fmt::print("  E(DHF) = {} hartrees\n", dhfWfn.E_DHF);
+        PrintHamiltonian(options);
+        PrintQED(dhfWfn.qed);
+        fmt::print("  E(DHF{}) = {} hartrees\n", options.qed.Any() ? "+QED" : "", dhfWfn.E_DHF);
         if (!dhfWfn.converged)
             fmt::print(fg(fmt::color::crimson), "  The DHF calculation did not converge\n");
     }
@@ -114,6 +138,8 @@ namespace SCESS::Driver {
         struct DCEnergies {
             double dhf = 0.0, mp2 = 0.0, ccsd = 0.0, triples = 0.0;
             bool converged = true;
+            //The QED corrections included in dhf (without the operator matrix)
+            HF::DHF_QED qed;
         };
 
         DCEnergies RunDiracCoulomb(Method method, const BasisSet &basisSet, const Molecule &mol,
@@ -124,6 +150,8 @@ namespace SCESS::Driver {
             DCEnergies e;
             e.dhf = dhf.E_DHF;
             e.converged = dhf.converged;
+            e.qed = dhf.qed;
+            e.qed.H.resize(0, 0);
             const DC::SpinorIntegrals spinorInts = DC::MakeSpinorIntegrals(ints, dhf, active, nullptr, &console);
             //The four component AO integrals are no longer needed
             ints = {};
@@ -156,13 +184,13 @@ namespace SCESS::Driver {
 
         fmt::print("\n\n--- {} Single Point Energy ---\n", name);
         fmt::print("  Molecule = {}\n", moleculeName ? moleculeName : "unknown");
-        fmt::print("  Hamiltonian = Dirac-Coulomb{}, {} nucleus\n", options.includeSSSS ? "" : " without (SS|SS)",
-                   options.nuclearModel == Integrals::LibCint::NuclearModel::Gaussian ? "Gaussian" : "point");
+        PrintHamiltonian(options);
         if (active.frozenCore > 0)
             fmt::print("  Frozen core = {} spinors\n", active.frozenCore);
         if (std::isfinite(active.virtualCutoff))
             fmt::print("  Virtual cutoff = {} hartrees\n", active.virtualCutoff);
-        fmt::print("  E(DHF) = {:.12f} hartrees\n", e.dhf);
+        PrintQED(e.qed);
+        fmt::print("  E(DHF{}) = {:.12f} hartrees\n", options.qed.Any() ? "+QED" : "", e.dhf);
         fmt::print("  E(DC-MP2 correlation) = {:.12f} hartrees\n", e.mp2);
         double total = e.dhf + e.mp2;
         if (method != Method::DC_MP2) {

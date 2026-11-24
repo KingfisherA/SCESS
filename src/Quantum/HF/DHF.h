@@ -4,6 +4,7 @@
 #include <Eigen/Dense>
 //
 #include "Quantum/Integrals/IntegralsLibCint.h"
+#include "QED/QED.h"
 
 namespace SCESS {
     class BasisSet;
@@ -31,6 +32,8 @@ namespace SCESS::HF {
         Integrals::LibCint::NuclearModel nuclearModel = Integrals::LibCint::NuclearModel::Point;
         double convergeLimit = 1e-8;
         size_t maxIterations = 100;
+        //Effective QED potentials (none by default)
+        QEDOptions qed;
     };
     //
     //The integrals of the four component basis: the first n2c functions are the large component ones, the rest the
@@ -53,8 +56,28 @@ namespace SCESS::HF {
     DiracInts EvaluateDiracIntegrals(const Integrals::LibCint::CintBasis &basis, bool includeSSSS,
                                      const DH::Thread *thread = nullptr, std::stringstream *console = nullptr);
     //
+    //The QED corrections of a DHF calculation
+    struct DHF_QED {
+        bool included = false;
+        QEDOptions options;
+        //The DHF energy without QED
+        double E_NoQED = 0.0;
+        //First order energies tr(V D) of the DHF density without QED: VP (including WK), its WK part, and SE
+        double E1_VP = 0.0, E1_WK = 0.0, E1_SE = 0.0;
+        //Whether the spinors were relaxed with the QED potentials in the Fock matrix, whether that SCF converged,
+        //and E(relaxed) - (E_NoQED + E1_VP + E1_SE)
+        bool relaxed = false, relaxConverged = false;
+        double E_relaxation = 0.0;
+        //VP + SE (n4c x n4c): part of the core Hamiltonian of F when relaxed
+        Eigen::MatrixXcd H;
+
+        [[nodiscard]] double E1() const { return E1_VP + E1_SE; }
+    };
+    //
     struct DHF_Wfn {
-        //Total energy including the nuclear repulsion
+        //Total energy including the nuclear repulsion, and the QED corrections if they were asked for: the energy
+        //of the relaxed spinors, or E_NoQED plus the first order QED energy. With relaxed QED, F, C, D and the
+        //energies are those of the relaxed spinors.
         double E_DHF = 0.0;
         //One and two electron parts of the electronic energy, and the nuclear repulsion
         double E1 = 0.0, E2 = 0.0, Vnn = 0.0;
@@ -72,9 +95,11 @@ namespace SCESS::HF {
         Eigen::Index n2c = 0, nNegative = 0;
         //The basis the coefficients are expanded in (for plotting the spinors)
         std::shared_ptr<const Integrals::LibCint::CintBasis> basis;
+        DHF_QED qed;
     };
     //
-    //intsOut, if given, receives the integrals (for the correlated Dirac-Coulomb methods)
+    //intsOut, if given, receives the integrals (for the correlated Dirac-Coulomb methods); with relaxed QED its core
+    //Hamiltonian includes the QED potentials
     DHF_Wfn DHF(const Molecule &molecule, const BasisSet &basisSet, const DHFOptions &options = {},
                 const DH::Thread *thread = nullptr, std::stringstream *console = nullptr,
                 DiracInts *intsOut = nullptr);

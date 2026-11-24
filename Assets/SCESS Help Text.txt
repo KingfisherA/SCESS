@@ -76,6 +76,11 @@ Note!
     --convergence = Convergence of --opt: loose, normal (default), tight or verytight
     --nucleus = DHF nuclear model: point (default) or gaussian (Visscher-Dyall)
     --ssss = DHF (SS|SS) integrals: on (default) or off
+    --qed-vp = DHF QED vacuum polarisation: off (default), uehling or uehling+wk (+ Wichmann-Kroll)
+    --qed-se = DHF QED self-energy: off (default), fg (Flambaum-Ginges radiative potential) or sty
+               (Shabaev-Tupitsyn-Yerokhin model QED operator)
+    --qed-relax = on (default): relax the DHF spinors with the QED potentials in the Fock matrix;
+                  off: first order (perturbative) QED energy of the DHF density only
     --charge = Net charge of the molecule (default 0)
     --multiplicity = Spin multiplicity 2S + 1 for UHF, CASCI and CASSCF (default the lowest)
     --cas = Active space of CASCI / CASSCF: electrons,orbitals, e.g. 6,6

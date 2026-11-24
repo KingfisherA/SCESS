@@ -77,6 +77,12 @@ int main(int argc, char *argv[]) {
       return failures == 0 ? 0 : 1;
     }
     Integrals::LibInt::InitLibInt();
+    // "test qed" runs only the DHF QED tests
+    if (args.size() > 1 && boost::algorithm::iequals(args[1], "qed")) {
+      const int failures = Tests::RunQEDTests();
+      Integrals::LibInt::CloseLibInt();
+      return failures == 0 ? 0 : 1;
+    }
     // "test cas" runs only the CASCI / CASSCF tests
     if (args.size() > 1 && boost::algorithm::iequals(args[1], "cas")) {
       const int failures = Tests::RunMCSCFTests();
@@ -151,7 +157,8 @@ int main(int argc, char *argv[]) {
       {"AgH", MoleculeEnum::AgH},
   };
   std::unordered_set<std::string> allowableAdditionalOps = {
-      "CABS", "seed", "convergence", "nucleus", "ssss", "frozen", "vcut",
+      "CABS", "seed", "convergence", "nucleus", "ssss", "qed-vp", "qed-se",
+      "qed-relax", "frozen", "vcut",
       "cc-level", "cas", "active", "root", "mcscf-conv", "charge",
       "multiplicity"};
   std::unordered_map<std::string, std::string> options;
@@ -278,11 +285,60 @@ int main(int argc, char *argv[]) {
     }
     dhfOptions.includeSSSS = value == "on";
   }
+  if (options.contains("qed-vp")) {
+    std::string value = options.at("qed-vp");
+    boost::algorithm::to_lower(value);
+    if (value == "off")
+      dhfOptions.qed.vacuumPolarisation = HF::QEDVacuumPolarisation::None;
+    else if (value == "uehling")
+      dhfOptions.qed.vacuumPolarisation = HF::QEDVacuumPolarisation::Uehling;
+    else if (value == "uehling+wk")
+      dhfOptions.qed.vacuumPolarisation =
+          HF::QEDVacuumPolarisation::UehlingWichmannKroll;
+    else {
+      fmt::print(fg(fmt::color::crimson),
+                 "--qed-vp must be off, uehling or uehling+wk\n");
+      return 1;
+    }
+  }
+  if (options.contains("qed-se")) {
+    std::string value = options.at("qed-se");
+    boost::algorithm::to_lower(value);
+    if (value == "off")
+      dhfOptions.qed.selfEnergy = HF::QEDSelfEnergy::None;
+    else if (value == "fg")
+      dhfOptions.qed.selfEnergy = HF::QEDSelfEnergy::FlambaumGinges;
+    else if (value == "sty")
+      dhfOptions.qed.selfEnergy = HF::QEDSelfEnergy::ModelOperator;
+    else {
+      fmt::print(fg(fmt::color::crimson), "--qed-se must be off, fg or sty\n");
+      return 1;
+    }
+  }
+  if (options.contains("qed-relax")) {
+    std::string value = options.at("qed-relax");
+    boost::algorithm::to_lower(value);
+    if (value != "on" && value != "off") {
+      fmt::print(fg(fmt::color::crimson), "--qed-relax must be on or off\n");
+      return 1;
+    }
+    if (!dhfOptions.qed.Any()) {
+      fmt::print(fg(fmt::color::crimson),
+                 "--qed-relax needs a QED term (--qed-vp or --qed-se)\n");
+      return 1;
+    }
+    dhfOptions.qed.relax = value == "on";
+  }
   const bool dirac = selectedMethod == MethodEnum::DHF ||
                      Driver::IsDiracCoulomb(selectedMethod);
   if ((options.contains("nucleus") || options.contains("ssss")) && !dirac) {
     fmt::print(fg(fmt::color::crimson),
                "--nucleus and --ssss only apply to DHF and the DC methods\n");
+    return 1;
+  }
+  if ((options.contains("qed-vp") || options.contains("qed-se")) && !dirac) {
+    fmt::print(fg(fmt::color::crimson),
+               "--qed-vp and --qed-se only apply to DHF and the DC methods\n");
     return 1;
   }
   DC::ActiveSpace active;
@@ -804,6 +860,16 @@ void PrintHelpDialog() {
              "    --nucleus = DHF nuclear model: point (default) or gaussian "
              "(Visscher-Dyall)\n"
              "    --ssss = DHF (SS|SS) integrals: on (default) or off\n"
+             "    --qed-vp = DHF QED vacuum polarisation: off (default), "
+             "uehling or uehling+wk (+ Wichmann-Kroll)\n"
+             "    --qed-se = DHF QED self-energy: off (default), fg "
+             "(Flambaum-Ginges radiative potential) or sty\n"
+             "               (Shabaev-Tupitsyn-Yerokhin model QED "
+             "operator)\n"
+             "    --qed-relax = on (default): relax the DHF spinors with the "
+             "QED potentials in the Fock matrix;\n"
+             "                  off: first order (perturbative) QED energy "
+             "of the DHF density only\n"
              "    --frozen = DC methods: number of core electrons (spinors) "
              "left uncorrelated\n"
              "    --vcut = DC methods: virtual spinors above this energy "

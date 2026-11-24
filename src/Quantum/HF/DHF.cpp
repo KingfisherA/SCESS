@@ -210,8 +210,11 @@ namespace SCESS::HF {
                                      "spinors)");
         DHF_Wfn wfn = DHF(ints, std::move(basis), molecule.GetNoElectrons(), molecule.CalculateVnn(), options,
                           thread, console);
-        if (intsOut)
+        if (intsOut) {
+            if (wfn.qed.relaxed)
+                ints.H += wfn.qed.H;
             *intsOut = std::move(ints);
+        }
         return wfn;
     }
     //
@@ -220,7 +223,7 @@ namespace SCESS::HF {
                 const DHFOptions &options, const DH::Thread *thread, std::stringstream *console) {
         const Index n2c = ints.n2c, n4c = 2 * n2c;
         const double c2 = SPEED_OF_LIGHT * SPEED_OF_LIGHT;
-        const MatrixXcd &S = ints.S, &h = ints.H;
+        const MatrixXcd &S = ints.S;
 
         //The overlap is block diagonal, so each component is orthogonalised on its own
         Index droppedL = 0, droppedS = 0;
@@ -266,106 +269,190 @@ namespace SCESS::HF {
         if (options.includeSSSS)
             levels.push_back(CoulombLevel::SSSS);
 
-        if (console)
-            *console << "Beginning SCF iterations...\n";
-
-        SCESS_PROFILE_SCOPE("DHF/SCF iterations");
         double E = 0.0, E1 = 0.0, E2 = 0.0, lastEnergy = DBL_MAX, rms = 1.0;
-        bool converged = false;
         Index iteration = 0;
-        for (size_t stage = 0; stage < levels.size(); stage++) {
-            const CoulombLevel level = levels[stage];
-            const bool last = stage + 1 == levels.size();
-            //The early stages only need to be roughly converged (PySCF's dhf.kernel)
-            const double energyLimit = last ? options.convergeLimit : (stage == 0 ? 1e-2 : 1e-3);
-            const double commutatorLimit = last ? std::sqrt(options.convergeLimit) : 1e-1;
-            if (console)
-                *console << fmt::format("Two electron interaction: {}\n", LevelName(level));
+        bool stopped = false;
 
-            BasicFockDIIS<MatrixXcd> diis(8);
-            bool stageConverged = false;
-            for (size_t stageIter = 1; stageIter <= options.maxIterations; stageIter++) {
-                if (thread && thread->ShouldStop())
-                    return {};
-                iteration++;
-
-                F = h + TwoElectronPotential(ints, D, level);
-                F = (F + F.adjoint()) * 0.5;
-
-                lastEnergy = E;
-                E1 = (h * D).trace().real();
-                E2 = 0.5 * ((F - h) * D).trace().real();
-                E = E1 + E2 + Vnn;
-
-                MatrixXcd error = X.adjoint() * (F * D * S - S * D * F) * X;
-                rms = std::sqrt(error.cwiseAbs2().mean());
-                //The very first iteration is of the zero density (the core Hamiltonian guess)
-                const bool guess = iteration == 1;
-
+        //The SCF with core Hamiltonian h from the current density, through the stages of the two electron
+        //interaction (all but the last only roughly converged). Returns whether the last stage converged.
+        auto RunSCF = [&](const MatrixXcd &h, const std::vector<CoulombLevel> &stages) {
+            bool converged = false;
+            for (size_t stage = 0; stage < stages.size(); stage++) {
+                const CoulombLevel level = stages[stage];
+                const bool last = stage + 1 == stages.size();
+                //The early stages only need to be roughly converged (PySCF's dhf.kernel)
+                const double energyLimit = last ? options.convergeLimit : (stage == 0 ? 1e-2 : 1e-3);
+                const double commutatorLimit = last ? std::sqrt(options.convergeLimit) : 1e-1;
                 if (console)
-                    *console << fmt::format("   DHF({}): E = {:.12f}      dE = {:.3e}\n", iteration, E, rms);
-                if (!guess) {
-                    Progress::Report(Progress::ENERGY_PLOT, "E(DHF)", (double) iteration, E);
-                    Progress::Report(Progress::CONVERGENCE_PLOT, "|dE|", (double) iteration,
-                                     std::abs(E - lastEnergy));
-                }
-                Progress::Report(Progress::CONVERGENCE_PLOT, "RMS(FDS - SDF)", (double) iteration, rms);
+                    *console << fmt::format("Two electron interaction: {}\n", LevelName(level));
 
-                if (stageIter > 1 && rms < commutatorLimit && std::abs(E - lastEnergy) < energyLimit) {
-                    stageConverged = true;
-                    break;
-                }
+                BasicFockDIIS<MatrixXcd> diis(8);
+                bool stageConverged = false;
+                for (size_t stageIter = 1; stageIter <= options.maxIterations; stageIter++) {
+                    if (thread && thread->ShouldStop()) {
+                        stopped = true;
+                        return false;
+                    }
+                    iteration++;
 
-                MatrixXcd F_Extrapolated = F;
-                if (!guess) {
-                    diis.Add({F}, {error});
-                    if (diis.Size() >= 2)
-                        F_Extrapolated = diis.Extrapolate()[0];
+                    F = h + TwoElectronPotential(ints, D, level);
+                    F = (F + F.adjoint()) * 0.5;
+
+                    lastEnergy = E;
+                    E1 = (h * D).trace().real();
+                    E2 = 0.5 * ((F - h) * D).trace().real();
+                    E = E1 + E2 + Vnn;
+
+                    MatrixXcd error = X.adjoint() * (F * D * S - S * D * F) * X;
+                    rms = std::sqrt(error.cwiseAbs2().mean());
+                    //The very first iteration is of the zero density (the core Hamiltonian guess)
+                    const bool guess = iteration == 1;
+
+                    if (console)
+                        *console << fmt::format("   DHF({}): E = {:.12f}      dE = {:.3e}\n", iteration, E, rms);
+                    if (!guess) {
+                        Progress::Report(Progress::ENERGY_PLOT, "E(DHF)", (double) iteration, E);
+                        Progress::Report(Progress::CONVERGENCE_PLOT, "|dE|", (double) iteration,
+                                         std::abs(E - lastEnergy));
+                    }
+                    Progress::Report(Progress::CONVERGENCE_PLOT, "RMS(FDS - SDF)", (double) iteration, rms);
+
+                    if (stageIter > 1 && rms < commutatorLimit && std::abs(E - lastEnergy) < energyLimit) {
+                        stageConverged = true;
+                        break;
+                    }
+
+                    MatrixXcd F_Extrapolated = F;
+                    if (!guess) {
+                        diis.Add({F}, {error});
+                        if (diis.Size() >= 2)
+                            F_Extrapolated = diis.Extrapolate()[0];
+                    }
+                    DiagonaliseFock(F_Extrapolated);
                 }
-                DiagonaliseFock(F_Extrapolated);
+                if (last)
+                    converged = stageConverged;
             }
-            if (last)
-                converged = stageConverged;
-        }
+            return converged;
+        };
 
-        //Canonical spinors of the (non-extrapolated) Fock matrix of the final density
-        DiagonaliseFock(F);
-        //The energy and Fock matrix of the density of the returned spinors (as PySCF reports them), so that F, D and
-        //E belong together: the correlated methods build their Fock matrix and integrals from C
-        if (thread && thread->ShouldStop())
-            return {};
-        F = h + TwoElectronPotential(ints, D, levels.back());
-        F = (F + F.adjoint()) * 0.5;
-        E1 = (h * D).trace().real();
-        E2 = 0.5 * ((F - h) * D).trace().real();
-        E = E1 + E2 + Vnn;
+        //Canonical spinors of the (non-extrapolated) Fock matrix of the final density, and the energy and Fock
+        //matrix of the density of the returned spinors (as PySCF reports them), so that F, D and E belong together:
+        //the correlated methods build their Fock matrix and integrals from C
+        auto Finalise = [&](const MatrixXcd &h) {
+            DiagonaliseFock(F);
+            if (thread && thread->ShouldStop()) {
+                stopped = true;
+                return;
+            }
+            F = h + TwoElectronPotential(ints, D, levels.back());
+            F = (F + F.adjoint()) * 0.5;
+            E1 = (h * D).trace().real();
+            E2 = 0.5 * ((F - h) * D).trace().real();
+            E = E1 + E2 + Vnn;
+        };
 
-        VectorXi occupation = VectorXi::Zero(energies.size());
-        occupation.segment(nNegative, (Index) nElectrons).setOnes();
-
-        if (console) {
+        auto PrintSummary = [&](bool converged, const char *name) {
+            if (!console)
+                return;
             if (converged) {
-                *console << fmt::format("---- DHF procedure converged! ----\nDHF converged after {} iterations.\n",
-                                        iteration);
+                *console << fmt::format("---- {} procedure converged! ----\n{} converged after {} iterations.\n",
+                                        name, name, iteration);
                 const Index homo = nNegative + (Index) nElectrons - 1;
                 *console << fmt::format("  E1 (one electron)  = {:.12f}\n  E2 (two electron)  = {:.12f}\n"
-                                        "  Vnn                = {:.12f}\n  E(DHF)             = {:.12f} hartrees\n",
-                                        E1, E2, Vnn, E);
+                                        "  Vnn                = {:.12f}\n  E({})             = {:.12f} hartrees\n",
+                                        E1, E2, Vnn, name, E);
                 *console << fmt::format("  HOMO = {:.8f}", energies(homo));
                 if (homo + 1 < energies.size())
                     *console << fmt::format("   LUMO = {:.8f}", energies(homo + 1));
                 *console << fmt::format("\n  {} negative energy (positronic) solutions below -c^2\n\n\n",
                                         nNegative);
             } else
-                *console << "!!! DHF procedure failed to converge !!!\n\n\n";
+                *console << fmt::format("!!! {} procedure failed to converge !!!\n\n\n", name);
+        };
+
+        if (console)
+            *console << "Beginning SCF iterations...\n";
+        bool converged;
+        {
+            SCESS_PROFILE_SCOPE("DHF/SCF iterations");
+            converged = RunSCF(ints.H, levels);
+            if (stopped)
+                return {};
+            Finalise(ints.H);
+            if (stopped)
+                return {};
         }
+        PrintSummary(converged, "DHF");
+
+        DHF_QED qed;
+        if (options.qed.Any()) {
+            qed.included = true;
+            qed.options = options.qed;
+            qed.E_NoQED = E;
+            if (console)
+                *console << "---QED corrections---\n";
+            QEDOperator op = BuildQEDOperator(basis, options.qed, console);
+            if (thread && thread->ShouldStop())
+                return {};
+            if (options.qed.positiveProjection) {
+                //<mu|P V P|nu> = (S C+)(C+^dagger V C+)(S C+)^dagger for the positive energy spinors C+ of the
+                //converged Fock matrix (C^dagger S C = 1)
+                const MatrixXcd Cp = C.rightCols(C.cols() - nNegative);
+                const MatrixXcd SC = S * Cp;
+                auto Project = [&](MatrixXcd &V) {
+                    V = SC * (Cp.adjoint() * V * Cp).eval() * SC.adjoint();
+                    V = (V + V.adjoint()).eval() * 0.5;
+                };
+                Project(op.VP);
+                Project(op.WK);
+                Project(op.SE);
+            }
+            qed.E1_VP = (op.VP * D).trace().real();
+            qed.E1_WK = (op.WK * D).trace().real();
+            qed.E1_SE = (op.SE * D).trace().real();
+            qed.H = op.VP + op.SE;
+            if (console) {
+                *console << fmt::format("First order QED energies (DHF density):\n"
+                                        "  E(VP)              = {:.12f}\n", qed.E1_VP);
+                if (options.qed.vacuumPolarisation == QEDVacuumPolarisation::UehlingWichmannKroll)
+                    *console << fmt::format("    of which WK      = {:.12f}\n", qed.E1_WK);
+                *console << fmt::format("  E(SE)              = {:.12f}\n"
+                                        "  E(DHF) + E1(QED)   = {:.12f} hartrees\n\n", qed.E1_SE, E + qed.E1());
+            }
+            if (options.qed.relax) {
+                if (console)
+                    *console << "Relaxing the spinors with the QED potentials in the Fock matrix...\n";
+                const MatrixXcd h = ints.H + qed.H;
+                {
+                    SCESS_PROFILE_SCOPE("DHF/QED relaxation");
+                    qed.relaxConverged = RunSCF(h, {levels.back()});
+                    if (stopped)
+                        return {};
+                    Finalise(h);
+                    if (stopped)
+                        return {};
+                }
+                qed.relaxed = true;
+                qed.E_relaxation = E - (qed.E_NoQED + qed.E1());
+                PrintSummary(qed.relaxConverged, "DHF+QED");
+                if (console)
+                    *console << fmt::format("  E(DHF)             = {:.12f}\n  E1(QED)            = {:.12f}\n"
+                                            "  E(QED relaxation)  = {:.12f}\n  E(DHF+QED)         = {:.12f} "
+                                            "hartrees\n\n\n", qed.E_NoQED, qed.E1(), qed.E_relaxation, E);
+            } else
+                E += qed.E1();
+        }
+
+        VectorXi occupation = VectorXi::Zero(energies.size());
+        occupation.segment(nNegative, (Index) nElectrons).setOnes();
 
         DHF_Wfn wfn;
         wfn.E_DHF = E;
         wfn.E1 = E1;
         wfn.E2 = E2;
         wfn.Vnn = Vnn;
-        wfn.converged = converged;
+        wfn.converged = converged && (!qed.relaxed || qed.relaxConverged);
         wfn.includeSSSS = options.includeSSSS;
         wfn.F = std::move(F);
         wfn.D = std::move(D);
@@ -375,6 +462,7 @@ namespace SCESS::HF {
         wfn.n2c = n2c;
         wfn.nNegative = nNegative;
         wfn.basis = std::move(basis);
+        wfn.qed = std::move(qed);
         return wfn;
     }
     //
