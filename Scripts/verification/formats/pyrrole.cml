@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<cml xmlns="http://www.xml-cml.org/schema" xmlns:convention="http://www.xml-cml.org/convention/" convention="convention:molecular">
+  <molecule id="m-1" formalCharge="0" spinMultiplicity="1">
+    <name>pyrrole</name>
+    <atomArray>
+      <atom id="a0" elementType="C" formalCharge="0" hydrogenCount="1" x3="1.179021" y3="0.033914" z3="-0.006793"/>
+      <atom id="a1" elementType="C" formalCharge="0" hydrogenCount="1" x3="0.339370" y3="1.128964" z3="0.039412"/>
+      <atom id="a2" elementType="C" formalCharge="0" hydrogenCount="1" x3="-0.949067" y3="0.635074" z3="0.029955"/>
+      <atom id="a3" elementType="N" formalCharge="0" hydrogenCount="1" x3="-0.925311" y3="-0.708661" z3="-0.019875"/>
+      <atom id="a4" elementType="C" formalCharge="0" hydrogenCount="1" x3="0.366783" y3="-1.081023" z3="-0.042456"/>
+      <atom id="a5" elementType="H" formalCharge="0" hydrogenCount="0" x3="2.260665" y3="0.047408" z3="-0.013684"/>
+      <atom id="a6" elementType="H" formalCharge="0" hydrogenCount="0" x3="0.633688" y3="2.169269" z3="0.075841"/>
+      <atom id="a7" elementType="H" formalCharge="0" hydrogenCount="0" x3="-1.854419" y3="1.227015" z3="0.058012"/>
+      <atom id="a8" elementType="H" formalCharge="0" hydrogenCount="0" x3="-1.753992" y3="-1.343316" z3="-0.037678"/>
+      <atom id="a9" elementType="H" formalCharge="0" hydrogenCount="0" x3="0.703261" y3="-2.108643" z3="-0.082733"/>
+    </atomArray>
+    <bondArray>
+      <bond atomRefs2="a0 a1" id="b0" order="S"/>
+      <bond atomRefs2="a0 a4" id="b1" order="D"/>
+      <bond atomRefs2="a0 a5" id="b2" order="S"/>
+      <bond atomRefs2="a1 a2" id="b3" order="D"/>
+      <bond atomRefs2="a1 a6" id="b4" order="S"/>
+      <bond atomRefs2="a2 a3" id="b5" order="S"/>
+      <bond atomRefs2="a2 a7" id="b6" order="S"/>
+      <bond atomRefs2="a3 a4" id="b7" order="S"/>
+      <bond atomRefs2="a3 a8" id="b8" order="S"/>
+      <bond atomRefs2="a4 a9" id="b9" order="S"/>
+    </bondArray>
+  </molecule>
+</cml>

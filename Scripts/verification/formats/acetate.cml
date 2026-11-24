@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<cml xmlns="http://www.xml-cml.org/schema" xmlns:convention="http://www.xml-cml.org/convention/" convention="convention:molecular">
+  <molecule id="m-1" formalCharge="-1" spinMultiplicity="1">
+    <name>acetate</name>
+    <atomArray>
+      <atom id="a0" elementType="C" formalCharge="0" hydrogenCount="3" x3="-0.655489" y3="-0.054810" z3="-0.113458"/>
+      <atom id="a1" elementType="C" formalCharge="0" hydrogenCount="0" x3="0.812683" y3="0.027763" z3="0.133606"/>
+      <atom id="a2" elementType="O" formalCharge="0" hydrogenCount="0" x3="1.440292" y3="-0.979518" z3="0.553340"/>
+      <atom id="a3" elementType="O" formalCharge="-1" hydrogenCount="0" x3="1.482389" y3="1.231109" z3="-0.046950"/>
+      <atom id="a4" elementType="H" formalCharge="0" hydrogenCount="0" x3="-0.916315" y3="-1.049761" z3="-0.532061"/>
+      <atom id="a5" elementType="H" formalCharge="0" hydrogenCount="0" x3="-0.963151" y3="0.729830" z3="-0.836068"/>
+      <atom id="a6" elementType="H" formalCharge="0" hydrogenCount="0" x3="-1.200409" y3="0.095387" z3="0.841590"/>
+    </atomArray>
+    <bondArray>
+      <bond atomRefs2="a0 a1" id="b0" order="S"/>
+      <bond atomRefs2="a0 a4" id="b1" order="S"/>
+      <bond atomRefs2="a0 a5" id="b2" order="S"/>
+      <bond atomRefs2="a0 a6" id="b3" order="S"/>
+      <bond atomRefs2="a1 a2" id="b4" order="D"/>
+      <bond atomRefs2="a1 a3" id="b5" order="S"/>
+    </bondArray>
+  </molecule>
+</cml>

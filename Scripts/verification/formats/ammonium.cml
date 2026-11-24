@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<cml xmlns="http://www.xml-cml.org/schema" xmlns:convention="http://www.xml-cml.org/convention/" convention="convention:molecular">
+  <molecule id="m-1" formalCharge="1" spinMultiplicity="1">
+    <name>ammonium</name>
+    <atomArray>
+      <atom id="a0" elementType="N" formalCharge="1" hydrogenCount="4" x3="-0.000000" y3="-0.000000" z3="-0.000000"/>
+      <atom id="a1" elementType="H" formalCharge="0" hydrogenCount="0" x3="-0.629680" y3="-0.802739" z3="-0.223440"/>
+      <atom id="a2" elementType="H" formalCharge="0" hydrogenCount="0" x3="-0.387284" y3="0.873894" z3="-0.420872"/>
+      <atom id="a3" elementType="H" formalCharge="0" hydrogenCount="0" x3="0.066428" y3="0.112416" z3="1.036225"/>
+      <atom id="a4" elementType="H" formalCharge="0" hydrogenCount="0" x3="0.950536" y3="-0.183572" z3="-0.391912"/>
+    </atomArray>
+    <bondArray>
+      <bond atomRefs2="a0 a1" id="b0" order="S"/>
+      <bond atomRefs2="a0 a2" id="b1" order="S"/>
+      <bond atomRefs2="a0 a3" id="b2" order="S"/>
+      <bond atomRefs2="a0 a4" id="b3" order="S"/>
+    </bondArray>
+  </molecule>
+</cml>

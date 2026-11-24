@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<cml xmlns="http://www.xml-cml.org/schema" xmlns:convention="http://www.xml-cml.org/convention/" convention="convention:molecular">
+  <molecule id="m-1" formalCharge="0" spinMultiplicity="1">
+    <name>acetonitrile</name>
+    <atomArray>
+      <atom id="a0" elementType="C" formalCharge="0" hydrogenCount="3" x3="-0.495439" y3="0.007844" z3="-0.009336"/>
+      <atom id="a1" elementType="C" formalCharge="0" hydrogenCount="0" x3="0.967266" y3="-0.015314" z3="0.018228"/>
+      <atom id="a2" elementType="N" formalCharge="0" hydrogenCount="0" x3="2.124120" y3="-0.033630" z3="0.040028"/>
+      <atom id="a3" elementType="H" formalCharge="0" hydrogenCount="0" x3="-0.885097" y3="0.008969" z3="1.029422"/>
+      <atom id="a4" elementType="H" formalCharge="0" hydrogenCount="0" x3="-0.841168" y3="0.921742" z3="-0.534804"/>
+      <atom id="a5" elementType="H" formalCharge="0" hydrogenCount="0" x3="-0.869682" y3="-0.889611" z3="-0.543538"/>
+    </atomArray>
+    <bondArray>
+      <bond atomRefs2="a0 a1" id="b0" order="S"/>
+      <bond atomRefs2="a0 a3" id="b1" order="S"/>
+      <bond atomRefs2="a0 a4" id="b2" order="S"/>
+      <bond atomRefs2="a0 a5" id="b3" order="S"/>
+      <bond atomRefs2="a1 a2" id="b4" order="T"/>
+    </bondArray>
+  </molecule>
+</cml>

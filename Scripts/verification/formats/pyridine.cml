@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<cml xmlns="http://www.xml-cml.org/schema" xmlns:convention="http://www.xml-cml.org/convention/" convention="convention:molecular">
+  <molecule id="m-1" formalCharge="0" spinMultiplicity="1">
+    <name>pyridine</name>
+    <atomArray>
+      <atom id="a0" elementType="C" formalCharge="0" hydrogenCount="1" x3="-0.102825" y3="1.169826" z3="0.023908"/>
+      <atom id="a1" elementType="C" formalCharge="0" hydrogenCount="1" x3="-1.245181" y3="0.366191" z3="0.013240"/>
+      <atom id="a2" elementType="C" formalCharge="0" hydrogenCount="1" x3="-1.102220" y3="-1.023750" z3="-0.015264"/>
+      <atom id="a3" elementType="N" formalCharge="0" hydrogenCount="0" x3="0.138941" y3="-1.580718" z3="-0.032304"/>
+      <atom id="a4" elementType="C" formalCharge="0" hydrogenCount="1" x3="1.263897" y3="-0.815630" z3="-0.022326"/>
+      <atom id="a5" elementType="C" formalCharge="0" hydrogenCount="1" x3="1.162195" y3="0.577940" z3="0.006055"/>
+      <atom id="a6" elementType="H" formalCharge="0" hydrogenCount="0" x3="-0.197574" y3="2.247777" z3="0.045936"/>
+      <atom id="a7" elementType="H" formalCharge="0" hydrogenCount="0" x3="-2.230029" y3="0.814840" z3="0.026893"/>
+      <atom id="a8" elementType="H" formalCharge="0" hydrogenCount="0" x3="-1.977538" y3="-1.659388" z3="-0.023837"/>
+      <atom id="a9" elementType="H" formalCharge="0" hydrogenCount="0" x3="2.236669" y3="-1.288714" z3="-0.036412"/>
+      <atom id="a10" elementType="H" formalCharge="0" hydrogenCount="0" x3="2.053666" y3="1.191626" z3="0.014111"/>
+    </atomArray>
+    <bondArray>
+      <bond atomRefs2="a0 a1" id="b0" order="D"/>
+      <bond atomRefs2="a0 a5" id="b1" order="S"/>
+      <bond atomRefs2="a0 a6" id="b2" order="S"/>
+      <bond atomRefs2="a1 a2" id="b3" order="S"/>
+      <bond atomRefs2="a1 a7" id="b4" order="S"/>
+      <bond atomRefs2="a2 a3" id="b5" order="D"/>
+      <bond atomRefs2="a2 a8" id="b6" order="S"/>
+      <bond atomRefs2="a3 a4" id="b7" order="S"/>
+      <bond atomRefs2="a4 a5" id="b8" order="D"/>
+      <bond atomRefs2="a4 a9" id="b9" order="S"/>
+      <bond atomRefs2="a5 a10" id="b10" order="S"/>
+    </bondArray>
+  </molecule>
+</cml>

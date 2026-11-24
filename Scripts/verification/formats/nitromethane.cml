@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<cml xmlns="http://www.xml-cml.org/schema" xmlns:convention="http://www.xml-cml.org/convention/" convention="convention:molecular">
+  <molecule id="m-1" formalCharge="0" spinMultiplicity="1">
+    <name>nitromethane</name>
+    <atomArray>
+      <atom id="a0" elementType="C" formalCharge="0" hydrogenCount="3" x3="-0.636482" y3="-0.060484" z3="-0.108751"/>
+      <atom id="a1" elementType="N" formalCharge="1" hydrogenCount="0" x3="0.805621" y3="0.035382" z3="0.054558"/>
+      <atom id="a2" elementType="O" formalCharge="0" hydrogenCount="0" x3="1.471254" y3="-0.992148" z3="0.295307"/>
+      <atom id="a3" elementType="O" formalCharge="-1" hydrogenCount="0" x3="1.389750" y3="1.269810" z3="0.214526"/>
+      <atom id="a4" elementType="H" formalCharge="0" hydrogenCount="0" x3="-0.897272" y3="-0.991213" z3="-0.656205"/>
+      <atom id="a5" elementType="H" formalCharge="0" hydrogenCount="0" x3="-1.009152" y3="0.810409" z3="-0.687993"/>
+      <atom id="a6" elementType="H" formalCharge="0" hydrogenCount="0" x3="-1.123720" y3="-0.071757" z3="0.888558"/>
+    </atomArray>
+    <bondArray>
+      <bond atomRefs2="a0 a1" id="b0" order="S"/>
+      <bond atomRefs2="a0 a4" id="b1" order="S"/>
+      <bond atomRefs2="a0 a5" id="b2" order="S"/>
+      <bond atomRefs2="a0 a6" id="b3" order="S"/>
+      <bond atomRefs2="a1 a2" id="b4" order="D"/>
+      <bond atomRefs2="a1 a3" id="b5" order="S"/>
+    </bondArray>
+  </molecule>
+</cml>

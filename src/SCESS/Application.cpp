@@ -13,6 +13,7 @@
 #include "Quantum/Basis/BasisSet.h"
 #include "Quantum/ForceField/Minimiser.h"
 #include "Quantum/Integrals/IntegralsLibInt.h"
+#include "Quantum/IO/MoleculeIO.h"
 #include "Quantum/Molecule.h"
 //
 #include <boost/algorithm/string/predicate.hpp>
@@ -81,6 +82,11 @@ int main(int argc, char *argv[]) {
       const int failures = Tests::RunStructureTests();
       return failures == 0 ? 0 : 1;
     }
+    // "test io" runs only the molecule file format tests
+    if (args.size() > 1 && boost::algorithm::iequals(args[1], "io")) {
+      const int failures = Tests::RunFileFormatTests();
+      return failures == 0 ? 0 : 1;
+    }
     Integrals::LibInt::InitLibInt();
     // "test qed" runs only the DHF QED tests
     if (args.size() > 1 && boost::algorithm::iequals(args[1], "qed")) {
@@ -101,6 +107,52 @@ int main(int argc, char *argv[]) {
     return failures == 0 ? 0 : 1;
   }
 
+  // "convert in out" reads a molecule file and writes it in another format
+  if (args[0] == "convert") {
+    std::string method = "HF", basis = "STO-3G";
+    size_t record = 1;
+    std::vector<std::string> files;
+    for (size_t i = 1; i < args.size(); i++) {
+      if ((args[i] == "--method" || args[i] == "--basis" ||
+           args[i] == "--record") &&
+          i + 1 < args.size()) {
+        const std::string &value = args[++i];
+        if (args[i - 1] == "--method")
+          method = value;
+        else if (args[i - 1] == "--basis")
+          basis = value;
+        else
+          record = (size_t)std::max(1, std::atoi(value.c_str()));
+      } else
+        files.push_back(args[i]);
+    }
+    if (files.size() != 2) {
+      fmt::print(fg(fmt::color::crimson),
+                 "SCESS convert [input file] [output file] (--method M "
+                 "--basis B for program inputs, --record N for a file of "
+                 "several molecules)\n");
+      return 1;
+    }
+    try {
+      const IO::ReadResult read = IO::Read(files[0]);
+      for (const std::string &warning : read.warnings)
+        fmt::print(fg(fmt::color::orange), "{}\n", warning);
+      if (record > read.structures.size())
+        throw std::runtime_error(fmt::format("{} has {} molecules", files[0],
+                                             read.structures.size()));
+      const Chem::Structure &structure = read.structures[record - 1];
+      IO::Write(files[1], structure, nullptr, {method, basis});
+      fmt::print(fg(fmt::color::green),
+                 "Wrote {} ({}, {} atoms, {} bonds) to {}\n",
+                 structure.Title(), structure.Formula(), structure.NoAtoms(),
+                 structure.Bonds().size(), files[1]);
+    } catch (const std::exception &e) {
+      fmt::print(fg(fmt::color::crimson), "{}\n", e.what());
+      return 1;
+    }
+    return 0;
+  }
+
   if (args.size() < 3) {
     fmt::print(
         fg(fmt::color::crimson),
@@ -117,7 +169,7 @@ int main(int argc, char *argv[]) {
 
   using MethodEnum = Driver::Method;
   MethodEnum selectedMethod;
-  // XYZ means the molecule is read from a .xyz file
+  // XYZ means the molecule is read from a file (any format MoleculeIO reads)
   enum class MoleculeEnum : int {
     H2, LiH, NH3, H2O, He, Ne, Ar, Kr, Xe, Ag, AgH, XYZ
   } selectedMol;
@@ -181,25 +233,27 @@ int main(int argc, char *argv[]) {
   fmt::print("    - Method = ");
   fmt::print(fg(fmt::color::green), "{}\n", methodStr);
 
-  // A built-in molecule, or a .xyz file (as given, or in Assets/Molecules)
+  // A built-in molecule, or a molecule file (as given, or in
+  // Assets/Molecules) in any format SCESS reads
   auto &moleculeStr = args[1];
   boost::filesystem::path xyzPath;
   if (moleculeMap.contains(moleculeStr))
     selectedMol = moleculeMap.at(moleculeStr);
-  else if (boost::algorithm::iends_with(moleculeStr, ".xyz")) {
+  else if (IO::IsReadable(std::filesystem::path(moleculeStr))) {
     xyzPath = moleculeStr;
     if (!boost::filesystem::exists(xyzPath))
       xyzPath = Res::AssetsFolder::Get().GetResourcePath("Molecules/" +
                                                          moleculeStr);
     if (!boost::filesystem::exists(xyzPath)) {
-      fmt::print(fg(fmt::color::red), "The XYZ file {} does not exist\n",
+      fmt::print(fg(fmt::color::red), "The molecule file {} does not exist\n",
                  moleculeStr);
       return 1;
     }
     selectedMol = MoleculeEnum::XYZ;
   } else {
     fmt::print(fg(fmt::color::red),
-               "{} is not an avaliable molecule or a .xyz file\n",
+               "{} is not an avaliable molecule or a molecule file SCESS "
+               "reads\n",
                moleculeStr);
     return 1;
   }
@@ -535,7 +589,21 @@ int main(int argc, char *argv[]) {
     break;
   case MoleculeEnum::XYZ:
     try {
-      mol = Molecule::LoadFromXYZ(xyzPath.string());
+      const IO::ReadResult read = IO::Read(xyzPath.string());
+      for (const std::string &warning : read.warnings)
+        fmt::print(fg(fmt::color::orange), "{}\n", warning);
+      if (read.structures.size() > 1)
+        fmt::print(fg(fmt::color::orange),
+                   "{} has {} molecules; using the first\n",
+                   xyzPath.filename().string(), read.structures.size());
+      mol = read.structures.front().ToMolecule();
+      // The file's charge and multiplicity, unless given on the command line
+      // (the multiplicity only for the methods that take one)
+      if (!options.contains("charge"))
+        netCharge = mol.GetNetCharge();
+      if (!options.contains("multiplicity") && mol.HasMultiplicity() &&
+          Driver::SupportsMultiplicity(selectedMethod))
+        multiplicity = mol.GetMultiplicity();
     } catch (const std::exception &e) {
       fmt::print(fg(fmt::color::crimson), "{}\n", e.what());
       return 1;
@@ -811,7 +879,8 @@ void PrintHelpDialog() {
              "        SCESS test uff = Run only the (fast) force field tests\n"
              "        SCESS test cas = Run only the CASCI / CASSCF tests\n"
              "        SCESS test structure = Run only the molecule editor's "
-             "structure tests\n\n");
+             "structure tests\n"
+             "        SCESS test io = Run only the molecule file format tests\n\n");
   fmt::print("--- Available Molecules ---\n"
              "    - H2  = Hydrogen \n"
              "    - LiH = Lithium Hydride\n"
@@ -822,9 +891,20 @@ void PrintHelpDialog() {
              "    - He, Ne, Ar, Kr, Xe = Noble gas atoms\n"
              "    - Ag  = Silver atom (odd electron count)\n"
              "    - AgH = Silver Hydride\n"
-             "    - Any .xyz file (in Angstrom), given as a path or the name "
-             "of a file in Assets/Molecules\n"
-             "      e.g. \"Hydrogen Bromide.xyz\"\n"
+             "    - Any molecule file, given as a path or the name of a file "
+             "in Assets/Molecules\n"
+             "      e.g. \"Hydrogen Bromide.xyz\": XYZ (.xyz), MDL Molfile and "
+             "SD (.mol, .sdf), PDB (.pdb),\n"
+             "      MOL2 (.mol2), CML (.cml), SMILES (.smi), Z-matrix (.zmat), "
+             "Gaussian (.gjf, .com, .log),\n"
+             "      ORCA (.inp, .out), Q-Chem (.qcin), NWChem (.nw) and "
+             "Turbomole (coord). Its charge and\n"
+             "      multiplicity are used unless --charge and --multiplicity "
+             "are given\n"
+             "    SCESS convert [in] [out] = Convert a molecule file to another "
+             "format (from the extensions;\n"
+             "      --method and --basis for the inputs of other programs, "
+             "--record N for the Nth molecule)\n"
              "\n");
 
   if (SCESS::Res::AssetsFolder::Get().Init()) {

@@ -40,6 +40,9 @@ int RunQEDTests();
 // regression tests; "SCESS test structure" runs them alone). Returns the
 // number of failures.
 int RunStructureTests();
+// Every molecule file format against files written by RDKit, and written then
+// read back ("SCESS test io" runs them alone). Returns the number of failures.
+int RunFileFormatTests();
 //
 //
 } // namespace SCESS::Tests

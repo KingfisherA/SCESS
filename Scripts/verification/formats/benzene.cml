@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<cml xmlns="http://www.xml-cml.org/schema" xmlns:convention="http://www.xml-cml.org/convention/" convention="convention:molecular">
+  <molecule id="m-1" formalCharge="0" spinMultiplicity="1">
+    <name>benzene</name>
+    <atomArray>
+      <atom id="a0" elementType="C" formalCharge="0" hydrogenCount="1" x3="0.813751" y3="-1.137961" z3="0.013287"/>
+      <atom id="a1" elementType="C" formalCharge="0" hydrogenCount="1" x3="1.392272" y3="0.135311" z3="-0.024310"/>
+      <atom id="a2" elementType="C" formalCharge="0" hydrogenCount="1" x3="0.578521" y3="1.273272" z3="-0.037597"/>
+      <atom id="a3" elementType="C" formalCharge="0" hydrogenCount="1" x3="-0.813751" y3="1.137961" z3="-0.013287"/>
+      <atom id="a4" elementType="C" formalCharge="0" hydrogenCount="1" x3="-1.392272" y3="-0.135311" z3="0.024310"/>
+      <atom id="a5" elementType="C" formalCharge="0" hydrogenCount="1" x3="-0.578521" y3="-1.273272" z3="0.037597"/>
+      <atom id="a6" elementType="H" formalCharge="0" hydrogenCount="0" x3="1.443291" y3="-2.018319" z3="0.023566"/>
+      <atom id="a7" elementType="H" formalCharge="0" hydrogenCount="0" x3="2.469373" y3="0.239992" z3="-0.043117"/>
+      <atom id="a8" elementType="H" formalCharge="0" hydrogenCount="0" x3="1.026081" y3="2.258311" z3="-0.066682"/>
+      <atom id="a9" elementType="H" formalCharge="0" hydrogenCount="0" x3="-1.443291" y3="2.018319" z3="-0.023566"/>
+      <atom id="a10" elementType="H" formalCharge="0" hydrogenCount="0" x3="-2.469373" y3="-0.239992" z3="0.043116"/>
+      <atom id="a11" elementType="H" formalCharge="0" hydrogenCount="0" x3="-1.026081" y3="-2.258311" z3="0.066682"/>
+    </atomArray>
+    <bondArray>
+      <bond atomRefs2="a0 a1" id="b0" order="S"/>
+      <bond atomRefs2="a0 a5" id="b1" order="D"/>
+      <bond atomRefs2="a0 a6" id="b2" order="S"/>
+      <bond atomRefs2="a1 a2" id="b3" order="D"/>
+      <bond atomRefs2="a1 a7" id="b4" order="S"/>
+      <bond atomRefs2="a2 a3" id="b5" order="S"/>
+      <bond atomRefs2="a2 a8" id="b6" order="S"/>
+      <bond atomRefs2="a3 a4" id="b7" order="D"/>
+      <bond atomRefs2="a3 a9" id="b8" order="S"/>
+      <bond atomRefs2="a4 a5" id="b9" order="S"/>
+      <bond atomRefs2="a4 a10" id="b10" order="S"/>
+      <bond atomRefs2="a5 a11" id="b11" order="S"/>
+    </bondArray>
+  </molecule>
+</cml>

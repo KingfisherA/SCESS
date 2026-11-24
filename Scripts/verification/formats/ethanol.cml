@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<cml xmlns="http://www.xml-cml.org/schema" xmlns:convention="http://www.xml-cml.org/convention/" convention="convention:molecular">
+  <molecule id="m-1" formalCharge="0" spinMultiplicity="1">
+    <name>ethanol</name>
+    <atomArray>
+      <atom id="a0" elementType="C" formalCharge="0" hydrogenCount="3" x3="-0.925868" y3="0.073595" z3="0.015887"/>
+      <atom id="a1" elementType="C" formalCharge="0" hydrogenCount="2" x3="0.513817" y3="-0.416557" z3="-0.078589"/>
+      <atom id="a2" elementType="O" formalCharge="0" hydrogenCount="1" x3="1.364649" y3="0.426238" z3="0.649400"/>
+      <atom id="a3" elementType="H" formalCharge="0" hydrogenCount="0" x3="-1.013003" y3="1.089117" z3="-0.425225"/>
+      <atom id="a4" elementType="H" formalCharge="0" hydrogenCount="0" x3="-1.593768" y3="-0.617760" z3="-0.539904"/>
+      <atom id="a5" elementType="H" formalCharge="0" hydrogenCount="0" x3="-1.246673" y3="0.108080" z3="1.078638"/>
+      <atom id="a6" elementType="H" formalCharge="0" hydrogenCount="0" x3="0.829932" y3="-0.464708" z3="-1.145361"/>
+      <atom id="a7" elementType="H" formalCharge="0" hydrogenCount="0" x3="0.577040" y3="-1.440824" z3="0.345637"/>
+      <atom id="a8" elementType="H" formalCharge="0" hydrogenCount="0" x3="1.493874" y3="1.242820" z3="0.099517"/>
+    </atomArray>
+    <bondArray>
+      <bond atomRefs2="a0 a1" id="b0" order="S"/>
+      <bond atomRefs2="a0 a3" id="b1" order="S"/>
+      <bond atomRefs2="a0 a4" id="b2" order="S"/>
+      <bond atomRefs2="a0 a5" id="b3" order="S"/>
+      <bond atomRefs2="a1 a2" id="b4" order="S"/>
+      <bond atomRefs2="a1 a6" id="b5" order="S"/>
+      <bond atomRefs2="a1 a7" id="b6" order="S"/>
+      <bond atomRefs2="a2 a8" id="b7" order="S"/>
+    </bondArray>
+  </molecule>
+</cml>

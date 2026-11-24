@@ -4,6 +4,8 @@
 #include <sstream>
 //
 #include "Quantum/Molecule.h"
+#include "Quantum/IO/MoleculeIO.h"
+#include "Quantum/Structure/PeriodicTable.h"
 #include "Quantum/Basis/BasisSet.h"
 #include "Quantum/Basis/CGF.h"
 #include "Resources/AssetFolder.h"
@@ -16,72 +18,26 @@ namespace SCESS
     //
     //
     //
-    static std::map<std::string, int> atomicSymbolToCharge = {
-        {"H", 1},
-        {"He", 2},
-        {"Li", 3},
-        {"Be", 4},
-        {"B", 5},
-        {"C", 6},
-        {"N", 7},
-        {"O", 8},
-        {"F", 9},
-        {"Ne", 10},
-        {"Na", 11},
-        {"Mg", 12},
-        {"Al", 13},
-        {"Si", 14},
-        {"P", 15},
-        {"S", 16},
-        {"Cl", 17},
-        {"Ar", 18},
-        {"K", 19},
-        {"Ca", 20},
-        {"Sc", 21},
-        {"Ti", 22},
-        {"V", 23},
-        {"Cr", 24},
-        {"Mn", 25},
-        {"Fe", 26},
-        {"Co", 27},
-        {"Ni", 28},
-        {"Cu", 29},
-        {"Zn", 30},
-        {"Ga", 31},
-        {"Ge", 32},
-        {"As", 33},
-        {"Se", 34},
-        {"Br", 35},
-        {"Kr", 36},
-        {"Rb", 37},
-        {"Sr", 38},
-        {"Y", 39},
-        {"Zr", 40},
-        {"Nb", 41},
-        {"Mo", 42},
-        {"Tc", 43},
-        {"Ru", 44},
-        {"Rh", 45},
-        {"Pd", 46},
-        {"Ag", 47},
-        {"Cd", 48},
-        {"In", 49},
-        {"Sn", 50},
-        {"Sb", 51},
-        {"Te", 52},
-        {"I", 53},
-        {"Xe", 54}};
-    //
-    //
-    Atom::Atom(std::string atomSymbol, const Eigen::Vector3d &pos) : mSymbol(atomSymbol), mPosition(pos),
-                                                                     mCharge(atomicSymbolToCharge.at(atomSymbol))
+    //The atomic number of a symbol (any case); throws std::out_of_range for one that is not an element
+    static int AtomicNumber(const std::string &symbol)
     {
+        const int Z = Chem::SymbolToZ(symbol);
+        if (Z == 0)
+            throw std::out_of_range("\"" + symbol + "\" is not an element");
+        return Z;
+    }
+    //
+    //
+    Atom::Atom(std::string atomSymbol, const Eigen::Vector3d &pos) : mPosition(pos),
+                                                                     mCharge(AtomicNumber(atomSymbol))
+    {
+        mSymbol = Chem::ZToSymbol(mCharge);
     }
     //
     void Atom::SetAtomSymbol(std::string s)
     {
-        mCharge = atomicSymbolToCharge.at(s);
-        mSymbol = s;
+        mCharge = AtomicNumber(s);
+        mSymbol = Chem::ZToSymbol(mCharge);
     }
     //
     //
@@ -190,35 +146,8 @@ namespace SCESS
     //
     Molecule Molecule::LoadFromXYZ(const std::string &filePath)
     {
-        std::ifstream inStream(filePath);
-        if (!inStream.is_open())
-            throw std::runtime_error("Cannot open XYZ file: " + filePath);
-
-        Molecule molecule;
-        std::string line;
-        size_t lineNumber = 0;
-        while (std::getline(inStream, line))
-        {
-            //The first two lines of an XYZ file are the number of atoms and a comment
-            if (++lineNumber <= 2)
-                continue;
-
-            std::istringstream lineStream(line);
-            std::string symbol;
-            if (!(lineStream >> symbol))
-                continue;
-
-            double x, y, z;
-            if (!(lineStream >> x >> y >> z))
-                throw std::runtime_error("Malformed XYZ file '" + filePath + "' at line " + std::to_string(lineNumber));
-            if (!atomicSymbolToCharge.contains(symbol))
-                throw std::runtime_error("Unknown element '" + symbol + "' in XYZ file '" + filePath + "'");
-
-            //XYZ coordinates are in angstrom
-            molecule.AddAtom(Atom(symbol, Eigen::Vector3d(x, y, z) * ANGSTROM_2_BOHR));
-        }
-
-        return molecule;
+        //The first frame, with an extended XYZ charge and multiplicity
+        return IO::Read(filePath, IO::FindFormat("xyz")).structures.front().ToMolecule();
     }
     //
     Molecule Molecule::GenerateWaterMolecule()

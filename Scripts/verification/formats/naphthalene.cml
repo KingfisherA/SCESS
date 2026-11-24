@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<cml xmlns="http://www.xml-cml.org/schema" xmlns:convention="http://www.xml-cml.org/convention/" convention="convention:molecular">
+  <molecule id="m-1" formalCharge="0" spinMultiplicity="1">
+    <name>naphthalene</name>
+    <atomArray>
+      <atom id="a0" elementType="C" formalCharge="0" hydrogenCount="1" x3="2.395369" y3="-0.799967" z3="-0.058706"/>
+      <atom id="a1" elementType="C" formalCharge="0" hydrogenCount="1" x3="2.454404" y3="0.596264" z3="-0.039393"/>
+      <atom id="a2" elementType="C" formalCharge="0" hydrogenCount="1" x3="1.277752" y3="1.350316" z3="-0.005256"/>
+      <atom id="a3" elementType="C" formalCharge="0" hydrogenCount="0" x3="0.029934" y3="0.707949" z3="0.009792"/>
+      <atom id="a4" elementType="C" formalCharge="0" hydrogenCount="1" x3="-1.159236" y3="1.452676" z3="0.044037"/>
+      <atom id="a5" elementType="C" formalCharge="0" hydrogenCount="1" x3="-2.395368" y3="0.799966" z3="0.058707"/>
+      <atom id="a6" elementType="C" formalCharge="0" hydrogenCount="1" x3="-2.454403" y3="-0.596264" z3="0.039390"/>
+      <atom id="a7" elementType="C" formalCharge="0" hydrogenCount="1" x3="-1.277752" y3="-1.350316" z3="0.005256"/>
+      <atom id="a8" elementType="C" formalCharge="0" hydrogenCount="0" x3="-0.029933" y3="-0.707949" z3="-0.009797"/>
+      <atom id="a9" elementType="C" formalCharge="0" hydrogenCount="1" x3="1.159236" y3="-1.452677" z3="-0.044041"/>
+      <atom id="a10" elementType="H" formalCharge="0" hydrogenCount="0" x3="3.310171" y3="-1.377868" z3="-0.085119"/>
+      <atom id="a11" elementType="H" formalCharge="0" hydrogenCount="0" x3="3.414742" y3="1.095409" z3="-0.050914"/>
+      <atom id="a12" elementType="H" formalCharge="0" hydrogenCount="0" x3="1.342681" y3="2.431787" z3="0.009355"/>
+      <atom id="a13" elementType="H" formalCharge="0" hydrogenCount="0" x3="-1.132644" y3="2.535758" z3="0.059405"/>
+      <atom id="a14" elementType="H" formalCharge="0" hydrogenCount="0" x3="-3.310169" y3="1.377868" z3="0.085130"/>
+      <atom id="a15" elementType="H" formalCharge="0" hydrogenCount="0" x3="-3.414742" y3="-1.095408" z3="0.050904"/>
+      <atom id="a16" elementType="H" formalCharge="0" hydrogenCount="0" x3="-1.342681" y3="-2.431787" z3="-0.009340"/>
+      <atom id="a17" elementType="H" formalCharge="0" hydrogenCount="0" x3="1.132640" y3="-2.535759" z3="-0.059407"/>
+    </atomArray>
+    <bondArray>
+      <bond atomRefs2="a0 a1" id="b0" order="D"/>
+      <bond atomRefs2="a0 a9" id="b1" order="S"/>
+      <bond atomRefs2="a0 a10" id="b2" order="S"/>
+      <bond atomRefs2="a1 a2" id="b3" order="S"/>
+      <bond atomRefs2="a1 a11" id="b4" order="S"/>
+      <bond atomRefs2="a2 a3" id="b5" order="D"/>
+      <bond atomRefs2="a2 a12" id="b6" order="S"/>
+      <bond atomRefs2="a3 a4" id="b7" order="S"/>
+      <bond atomRefs2="a3 a8" id="b8" order="S"/>
+      <bond atomRefs2="a4 a5" id="b9" order="D"/>
+      <bond atomRefs2="a4 a13" id="b10" order="S"/>
+      <bond atomRefs2="a5 a6" id="b11" order="S"/>
+      <bond atomRefs2="a5 a14" id="b12" order="S"/>
+      <bond atomRefs2="a6 a7" id="b13" order="D"/>
+      <bond atomRefs2="a6 a15" id="b14" order="S"/>
+      <bond atomRefs2="a7 a8" id="b15" order="S"/>
+      <bond atomRefs2="a7 a16" id="b16" order="S"/>
+      <bond atomRefs2="a8 a9" id="b17" order="D"/>
+      <bond atomRefs2="a9 a17" id="b18" order="S"/>
+    </bondArray>
+  </molecule>
+</cml>
