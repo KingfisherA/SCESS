@@ -25,6 +25,9 @@ add_library(QuantumSCESS SHARED
   "${SCESS_SRC_DIR}/Quantum/CC/DiracCC.cpp"
   "${SCESS_SRC_DIR}/Quantum/CC/DiracCC.h"
   "${SCESS_SRC_DIR}/Quantum/CI/CI.h"
+  "${SCESS_SRC_DIR}/Quantum/CI/StringCI.h"
+  "${SCESS_SRC_DIR}/Quantum/MCSCF/MCSCF.h"
+  "${SCESS_SRC_DIR}/Quantum/MCSCF/MCSCFDetail.h"
   "${SCESS_SRC_DIR}/Quantum/DFT/DFT.cpp"
   "${SCESS_SRC_DIR}/Quantum/DFT/DFT.h"
   "${SCESS_SRC_DIR}/Quantum/DFT/XC.cpp"
@@ -88,6 +91,10 @@ add_library(QuantumSCESS SHARED
   "${SCESS_SRC_DIR}/Quantum/F12_QMC/F12_QMC.h"
   "${SCESS_SRC_DIR}/Quantum/F12_QMC/CCSD_QMC_MP2_F12.cpp"
   "${SCESS_SRC_DIR}/Quantum/CI/CI.cpp"
+  "${SCESS_SRC_DIR}/Quantum/CI/StringCI.cpp"
+  "${SCESS_SRC_DIR}/Quantum/MCSCF/ActiveSpace.cpp"
+  "${SCESS_SRC_DIR}/Quantum/MCSCF/CASCI.cpp"
+  "${SCESS_SRC_DIR}/Quantum/MCSCF/CASSCF.cpp"
 )
 scess_target_defaults(QuantumSCESS)
 scess_target_optimisations(QuantumSCESS)

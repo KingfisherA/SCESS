@@ -1,10 +1,13 @@
 #include <boost/algorithm/string/case_conv.hpp>
 #include <fmt/color.h>
 #include <fmt/format.h>
+#include <cmath>
 #include <string>
+#include <tuple>
 #include <unordered_map>
 //
 #include "Driver.h"
+#include "Quantum/MCSCF/MCSCF.h"
 #include "Tests.h"
 //
 #include "Quantum/Basis/BasisSet.h"
@@ -56,6 +59,7 @@ int main(int argc, char *argv[]) {
   const bool optimise = std::erase(args, "--opt") > 0;
   const bool ccPerturbative = std::erase(args, "--cc-pt") > 0;
   const bool preOptimise = std::erase(args, "--preopt") > 0;
+  const bool noStability = std::erase(args, "--no-stability") > 0;
   if (args.empty()) {
     PrintHelpDialog();
     return 0;
@@ -73,6 +77,12 @@ int main(int argc, char *argv[]) {
       return failures == 0 ? 0 : 1;
     }
     Integrals::LibInt::InitLibInt();
+    // "test cas" runs only the CASCI / CASSCF tests
+    if (args.size() > 1 && boost::algorithm::iequals(args[1], "cas")) {
+      const int failures = Tests::RunMCSCFTests();
+      Integrals::LibInt::CloseLibInt();
+      return failures == 0 ? 0 : 1;
+    }
     const int failures = Tests::RunRegressionTests();
     Integrals::LibInt::CloseLibInt();
     if (Profile::IsEnabled())
@@ -119,6 +129,8 @@ int main(int argc, char *argv[]) {
       {"ccsdtq", MethodEnum::CCSDTQ},
       {"cc", MethodEnum::CC_N},
       {"fci", MethodEnum::FCI},
+      {"casci", MethodEnum::CASCI},
+      {"casscf", MethodEnum::CASSCF},
       {"fciqmc", MethodEnum::FCIQMC},
       {"ccqmc", MethodEnum::CCQMC},
       {"mp2_f12_fixed", MethodEnum::MP2_F12_Fixed},
@@ -140,7 +152,8 @@ int main(int argc, char *argv[]) {
   };
   std::unordered_set<std::string> allowableAdditionalOps = {
       "CABS", "seed", "convergence", "nucleus", "ssss", "frozen", "vcut",
-      "cc-level", "charge", "multiplicity"};
+      "cc-level", "cas", "active", "root", "mcscf-conv", "charge",
+      "multiplicity"};
   std::unordered_map<std::string, std::string> options;
 
   fmt::print(fmt::emphasis::bold, "\n\n--- Selected Launch Options ---\n");
@@ -335,8 +348,60 @@ int main(int argc, char *argv[]) {
   }
   if (multiplicity > 0 && !Driver::SupportsMultiplicity(selectedMethod)) {
     fmt::print(fg(fmt::color::crimson),
-               "--multiplicity only applies to UHF (the other methods take the "
-               "lowest multiplicity)\n");
+               "--multiplicity only applies to UHF, CASCI and CASSCF (the "
+               "other methods take the lowest multiplicity)\n");
+    return 1;
+  }
+
+  MCSCF::CASOptions casOptions;
+  if (Driver::IsMCSCF(selectedMethod)) {
+    if (!options.contains("cas")) {
+      fmt::print(fg(fmt::color::crimson),
+                 "{} needs the active space: --cas electrons,orbitals (e.g. "
+                 "--cas 6,6)\n",
+                 methodStr);
+      return 1;
+    }
+    try {
+      std::tie(casOptions.nActiveElectrons, casOptions.nActiveOrbitals) =
+          MCSCF::ParseActiveSpace(options.at("cas"));
+      if (options.contains("active"))
+        casOptions.activeOrbitals =
+            MCSCF::ParseOrbitalList(options.at("active"));
+      if (options.contains("root")) {
+        casOptions.root = std::stoi(options.at("root"));
+        if (casOptions.root < 0)
+          throw std::invalid_argument("--root must not be negative");
+      }
+      if (options.contains("mcscf-conv")) {
+        if (selectedMethod != MethodEnum::CASSCF)
+          throw std::invalid_argument("--mcscf-conv only applies to CASSCF");
+        const double tolerance = std::stod(options.at("mcscf-conv"));
+        if (!(tolerance > 0.0))
+          throw std::invalid_argument("--mcscf-conv must be positive");
+        casOptions.energyTolerance = tolerance;
+        casOptions.gradientTolerance = std::sqrt(tolerance) * 0.1;
+      }
+    } catch (const std::invalid_argument &e) {
+      fmt::print(fg(fmt::color::crimson), "{}\n", e.what());
+      return 1;
+    } catch (const std::exception &) {
+      fmt::print(fg(fmt::color::crimson),
+                 "--root needs an integer and --mcscf-conv a number\n");
+      return 1;
+    }
+    if (noStability && selectedMethod != MethodEnum::CASSCF) {
+      fmt::print(fg(fmt::color::crimson),
+                 "--no-stability only applies to CASSCF\n");
+      return 1;
+    }
+    casOptions.stabilityCheck = !noStability;
+  } else if (options.contains("cas") || options.contains("active") ||
+             options.contains("root") || options.contains("mcscf-conv") ||
+             noStability) {
+    fmt::print(fg(fmt::color::crimson),
+               "--cas, --active, --root, --mcscf-conv and --no-stability only "
+               "apply to CASCI and CASSCF\n");
     return 1;
   }
 
@@ -495,7 +560,7 @@ int main(int argc, char *argv[]) {
     const bool converged =
         Driver::OptimiseGeometry(selectedMethod, selectedBasisSet.c_str(),
                                  cabsBasisSet, mol, moleculeName, convergence,
-                                 dhfOptions, active, ccOptions);
+                                 dhfOptions, active, ccOptions, casOptions);
     Integrals::LibInt::CloseLibInt();
     if (Profile::IsEnabled())
       fmt::print("\n{}", Profile::Report());
@@ -543,6 +608,11 @@ int main(int argc, char *argv[]) {
     break;
   case MethodEnum::FCI:
     Driver::FCI(selectedBasisSet.c_str(), mol, moleculeName);
+    break;
+  case MethodEnum::CASCI:
+  case MethodEnum::CASSCF:
+    Driver::CAS(selectedMethod, selectedBasisSet.c_str(), mol, moleculeName,
+                casOptions);
     break;
   case MethodEnum::FCIQMC:
     Driver::FCIQMC(selectedBasisSet.c_str(), mol, moleculeName, seed);
@@ -607,6 +677,15 @@ void PrintHelpDialog() {
   fmt::print(""
              "        - FCI = Full Configuration Interaction\n"
              "\n");
+  fmt::print(fg(fmt::color::deep_sky_blue) | fmt::emphasis::bold,
+             "    Multireference (complete active space)\n");
+  fmt::print(""
+             "        - CASCI  = CI in an active space (--cas electrons,orbitals) "
+             "of RHF orbitals\n"
+             "                   (UHF natural orbitals for open shells)\n"
+             "        - CASSCF = CASCI with the orbitals optimised as well "
+             "(state-specific, any spin)\n"
+             "\n");
   fmt::print(fg(fmt::color::red) | fmt::emphasis::bold,
              "    Coupled-Cluster\n");
   fmt::print(""
@@ -668,7 +747,8 @@ void PrintHelpDialog() {
   fmt::print(fmt::emphasis::bold, "    Testing\n");
   fmt::print("        SCESS test     = Run the regression tests against "
              "reference energies\n"
-             "        SCESS test uff = Run only the (fast) force field tests\n\n");
+             "        SCESS test uff = Run only the (fast) force field tests\n"
+             "        SCESS test cas = Run only the CASCI / CASSCF tests\n\n");
   fmt::print("--- Available Molecules ---\n"
              "    - H2  = Hydrogen \n"
              "    - LiH = Lithium Hydride\n"
@@ -729,8 +809,22 @@ void PrintHelpDialog() {
              "    --vcut = DC methods: virtual spinors above this energy "
              "(hartrees) are left out\n"
              "    --charge = Net charge of the molecule (default 0)\n"
-             "    --multiplicity = Spin multiplicity 2S + 1 for UHF (default the "
-             "lowest)\n"
+             "    --multiplicity = Spin multiplicity 2S + 1 for UHF, CASCI and "
+             "CASSCF (default the lowest)\n"
+             "    --cas = Active space of CASCI / CASSCF: electrons,orbitals, "
+             "e.g. 6,6\n"
+             "    --active = The active orbitals as 1-based numbers in the order "
+             "of the starting orbitals,\n"
+             "               e.g. 5,6,7,8 (default: those after the doubly "
+             "occupied inactive orbitals)\n"
+             "    --root = The state of CASCI / CASSCF: 0 (default) is the "
+             "lowest of the multiplicity\n"
+             "    --mcscf-conv = CASSCF energy convergence (default 1e-8; the "
+             "orbital gradient to 0.1 sqrt of it)\n"
+             "    --no-stability = CASSCF stops at a saddle point (e.g. kept "
+             "by symmetry) instead of\n"
+             "                     following the negative orbital Hessian "
+             "curvature down to a minimum\n"
              "\n");
 }
 //

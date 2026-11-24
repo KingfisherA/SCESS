@@ -238,8 +238,52 @@ namespace SCESS::Driver {
         fmt::print("  E(Total) = {} hartrees\n", ciWfn.E_CI(0));
     }
     //
+    bool IsMCSCF(Method method) {
+        return method == Method::CASCI || method == Method::CASSCF;
+    }
+    //
     bool SupportsMultiplicity(Method method) {
-        return method == Method::UHF;
+        return method == Method::UHF || IsMCSCF(method);
+    }
+    //
+    void CAS(Method method, const char *basisSetName, const Molecule &mol, const char *moleculeName,
+             const MCSCF::CASOptions &options) {
+        const bool scf = method == Method::CASSCF;
+        const std::string name = MCSCF::MethodName(scf, options.nActiveElectrons, options.nActiveOrbitals);
+        fmt::print(fmt::emphasis::bold, "--- Performing {} calculation on {} ---\n", name,
+                   moleculeName ? moleculeName : "unknown");
+        const BasisSet basisSet(basisSetName, mol);
+        //Check the active space before the integrals and SCF
+        try {
+            MCSCF::SelectActiveSpace(mol.GetNoAlphaElectrons(), mol.GetNoBetaElectrons(),
+                                     (Eigen::Index) basisSet.GetNoFunctions(), options);
+        } catch (const std::invalid_argument &e) {
+            fmt::print(fg(fmt::color::crimson), "{}\n", e.what());
+            return;
+        }
+
+        std::stringstream console;
+        const Integrals::MolInts mints = Integrals::EvaluateMolecularIntegrals(basisSet, mol.GetAtoms());
+        const MCSCF::StartingOrbitals start = MCSCF::MakeStartingOrbitals(mints, mol, options, nullptr, &console);
+        const MCSCF::CAS_Wfn wfn = MCSCF::RunCAS(scf, mints, mol, start, options, nullptr, &console);
+        fmt::print("{}\n", console.str());
+        if (!wfn.converged)
+            fmt::print(fg(fmt::color::crimson), "{} failed to converge; the energy below is of the last "
+                       "iteration\n", name);
+
+        const MCSCF::OrbitalPartition &p = wfn.partition;
+        fmt::print("\n\n--- {} Single Point Energy ---\n", name);
+        fmt::print("  Molecule = {}\n", moleculeName ? moleculeName : "unknown");
+        fmt::print("  Charge = {}, multiplicity = {}, root = {}\n", mol.GetNetCharge(), mol.GetMultiplicity(),
+                   wfn.targetRoot);
+        fmt::print("  Orbitals: {} inactive, {} active, {} virtual ({} determinants)\n", p.nInactive, p.nActive,
+                   p.nVirtual, (long long) p.nDeterminants);
+        fmt::print("  E({}) = {:.10f} hartrees\n", start.referenceName, start.E_reference);
+        if (scf)
+            fmt::print("  E(CASCI, starting orbitals) = {:.10f} hartrees\n", wfn.E_startCASCI);
+        fmt::print("  E({} correlation) = {:.10f} hartrees\n", name, wfn.energy - start.E_reference);
+        fmt::print("  <S^2> = {:.6f}\n", wfn.spinSquared);
+        fmt::print("  E(Total) = {:.10f} hartrees\n", wfn.energy);
     }
     //
     void FCIQMC(const char *basisSetName, const Molecule &mol, const char *moleculeName,
@@ -578,7 +622,7 @@ namespace SCESS::Driver {
         std::optional<double> Energy(Method method, const char *basisSetName, const char *cabsName,
                                      const Molecule &mol, std::stringstream &console,
                                      const HF::DHFOptions &dhfOptions, const DC::ActiveSpace &active,
-                                     const GenericCCOptions &cc) {
+                                     const GenericCCOptions &cc, const MCSCF::CASOptions &cas) {
             if (IsStochastic(method))
                 throw std::invalid_argument("A stochastic method has no well-defined geometry gradient");
 
@@ -625,6 +669,21 @@ namespace SCESS::Driver {
             }
             if (method == Method::DFT)
                 return DFT::KS_DFT(mol, basisSet, Quadrature::MolGrid::MEDIUM_RES, nullptr, &console).E_KS;
+            if (IsMCSCF(method)) {
+                //Converged well beyond the finite-difference step
+                MCSCF::CASOptions options = cas;
+                options.energyTolerance = std::min(options.energyTolerance, 1e-10);
+                options.gradientTolerance = std::min(options.gradientTolerance, 1e-6);
+                options.ciResidualTolerance = std::min(options.ciResidualTolerance, 1e-9);
+                const Integrals::MolInts mints = Integrals::EvaluateMolecularIntegrals(basisSet, mol.GetAtoms());
+                const MCSCF::StartingOrbitals start = MCSCF::MakeStartingOrbitals(mints, mol, options, nullptr,
+                                                                                  &console);
+                const MCSCF::CAS_Wfn wfn = MCSCF::RunCAS(method == Method::CASSCF, mints, mol, start, options,
+                                                         nullptr, &console);
+                if (!wfn.converged)
+                    return std::nullopt;
+                return wfn.energy;
+            }
             if (method == Method::UHF)
                 return HF::UHF(mol, basisSet, OPT_SCF_CONVERGENCE, OPT_SCF_MAX_ITERATIONS, nullptr, nullptr,
                                &console).E_HF;
@@ -680,7 +739,7 @@ namespace SCESS::Driver {
     bool OptimiseGeometry(Method method, const char *basisSetName, const char *cabsName, const Molecule &mol,
                           const char *moleculeName, Optimise::Convergence convergence,
                           const HF::DHFOptions &dhfOptions, const DC::ActiveSpace &active,
-                          const GenericCCOptions &cc) {
+                          const GenericCCOptions &cc, const MCSCF::CASOptions &cas) {
         fmt::print(fmt::emphasis::bold, "--- Optimising the geometry of {} ---\n",
                    moleculeName ? moleculeName : "unknown");
         if (IsStochastic(method)) {
@@ -714,7 +773,7 @@ namespace SCESS::Driver {
 
             auto E = [&](const Molecule &g) {
                 console.str("");
-                return Energy(method, basisSetName, cabsName, g, console, dhfOptions, active, cc);
+                return Energy(method, basisSetName, cabsName, g, console, dhfOptions, active, cc, cas);
             };
             const std::optional<double> energy = E(m);
             if (!energy)

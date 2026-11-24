@@ -14,6 +14,11 @@ SCESS [method] [molecule] [basis set] [additional options]
     Configuration Interaction:
         - FCI = Full Configuration Interaction
 
+    Multireference (complete active space):
+        - CASCI  = CI in an active space (--cas electrons,orbitals) of RHF orbitals (UHF natural orbitals for
+                   open shells)
+        - CASSCF = CASCI with the orbitals optimised as well (state-specific, any spin)
+
     Coupled-Cluster:
         - CCSD   = Coupled Cluster Singles and Doubles
         - CCSD_T = Coupled Cluster Singles and Doubles with perturbative triples
@@ -72,4 +77,11 @@ Note!
     --nucleus = DHF nuclear model: point (default) or gaussian (Visscher-Dyall)
     --ssss = DHF (SS|SS) integrals: on (default) or off
     --charge = Net charge of the molecule (default 0)
-    --multiplicity = Spin multiplicity 2S + 1 for UHF (default the lowest)
+    --multiplicity = Spin multiplicity 2S + 1 for UHF, CASCI and CASSCF (default the lowest)
+    --cas = Active space of CASCI / CASSCF: electrons,orbitals, e.g. 6,6
+    --active = The active orbitals as 1-based numbers in the order of the starting orbitals, e.g. 5,6,7,8
+               (default: those after the doubly occupied inactive orbitals)
+    --root = The state of CASCI / CASSCF: 0 (default) is the lowest of the multiplicity
+    --mcscf-conv = CASSCF energy convergence (default 1e-8; the orbital gradient to 0.1 sqrt of it)
+    --no-stability = CASSCF stops at a saddle point (e.g. kept by symmetry) instead of following the negative
+                     orbital Hessian curvature down to a minimum

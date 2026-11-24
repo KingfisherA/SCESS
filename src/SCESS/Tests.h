@@ -28,6 +28,10 @@ int RunRegressionTests();
 // The UFF force field and minimiser against RDKit (part of the regression
 // tests; "SCESS test uff" runs them alone). Returns the number of failures.
 int RunForceFieldTests();
+// CASCI and CASSCF against PySCF and internal identities (part of the
+// regression tests; "SCESS test cas" runs them alone). Returns the number of
+// failures.
+int RunMCSCFTests();
 //
 //
 } // namespace SCESS::Tests

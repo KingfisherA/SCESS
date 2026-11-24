@@ -11,6 +11,8 @@
 #include "Quantum/Basis/CGF.h"
 #include "Quantum/CC/CC.h"
 #include "Quantum/CI/CI.h"
+#include "Quantum/CI/StringCI.h"
+#include "Quantum/MCSCF/MCSCF.h"
 #include "Quantum/CC/DiracCC.h"
 #include "Quantum/CC/Generic/GenericCC.h"
 #include "Quantum/DFT/DFT.h"
@@ -153,6 +155,21 @@ constexpr double H2O_DZ_NORM_SPNUCSP = 5658.852073435279;
 constexpr double H2O_DZ_NORM_LLLL = 56.378122801839;
 constexpr double H2O_DZ_NORM_SSLL = 926.134689646039;
 constexpr double H2O_DZ_NORM_SSSS = 38738.524920606862;
+// CASCI / CASSCF from Scripts/verification/casscf_check.py (PySCF 2.14
+// mcscf; the geometries in bohr through ANGSTROM_2_BOHR). Open-shell CASSCF
+// starts from ROHF in PySCF and from UHF natural orbitals in SCESS, which
+// converge to the same state.
+constexpr double H2O_631G_CASCI_4_4 = -75.9850906028;
+constexpr double H2O_631G_CASCI_4_4_ROOT1 = -75.6297985552;
+constexpr double H2O_631G_CASSCF_4_4 = -76.0370186876;
+// N2 / cc-pVDZ at 2.0 Angstrom
+constexpr double N2_DZ_CASSCF_6_6 = -108.7896614216;
+// O2 / cc-pVDZ triplet at 1.2075 Angstrom; CASSCF(2,2) of the two pi_g
+// orbitals is the single high-spin determinant, i.e. ROHF
+constexpr double O2_DZ_ROHF = -149.6080844831;
+constexpr double O2_DZ_CASSCF_8_6 = -149.7086731933;
+// O2 / STO-3G triplet full CI (M_s = 1)
+constexpr double O2_STO3G_FCI_TRIPLET = -147.7440354424;
 } // namespace Reference
 //
 static int gFailures = 0;
@@ -746,6 +763,230 @@ int RunForceFieldTests() {
                MinimiseStatusName(result.status), result.iterations);
     if (!result.Converged())
       gFailures++;
+  }
+
+  return gFailures - before;
+}
+//
+int RunMCSCFTests() {
+  const int before = gFailures;
+  using namespace MCSCF;
+
+  // CASCI or CASSCF with the starting orbitals of the method (RHF for closed
+  // shell singlets, UHF natural orbitals otherwise)
+  auto Run = [](bool scf, const Molecule &mol, const char *basisName, int ne,
+                int no, CASOptions options = {},
+                Integrals::MolInts *mintsOut = nullptr) {
+    BasisSet basis(basisName, mol);
+    Integrals::MolInts mints =
+        Integrals::EvaluateMolecularIntegrals(basis, mol.GetAtoms());
+    options.nActiveElectrons = ne;
+    options.nActiveOrbitals = no;
+    std::stringstream console;
+    const StartingOrbitals start =
+        MakeStartingOrbitals(mints, mol, options, nullptr, &console);
+    CAS_Wfn wfn = RunCAS(scf, mints, mol, start, options, nullptr, &console);
+    if (scf)
+      fmt::print("  {} / {}: {} macro-iterations, |g| = {:.1e}{}\n",
+                 MethodName(true, ne, no), basisName, wfn.iterations,
+                 wfn.gradientNorm, wfn.converged ? "" : " (NOT CONVERGED)");
+    // SCESS_TEST_VERBOSE=1 prints the output of the calculations
+    if (std::getenv("SCESS_TEST_VERBOSE"))
+      fmt::print("{}\n", console.str());
+    if (mintsOut)
+      *mintsOut = std::move(mints);
+    return wfn;
+  };
+  auto Diatomic = [](const char *symbol, double angstrom) {
+    return Molecule({Atom(symbol, {0.0, 0.0, 0.0}),
+                     Atom(symbol, {0.0, 0.0, angstrom * ANGSTROM_2_BOHR})});
+  };
+  auto CheckConverged = [](const char *label, const CAS_Wfn &wfn,
+                           double tolerance) {
+    CheckEnergy(label, wfn.converged ? wfn.gradientNorm : 1.0, 0.0,
+                tolerance);
+  };
+
+  fmt::print(fmt::emphasis::bold, "\n--- Charge and multiplicity ---\n");
+  {
+    Molecule o2 = Diatomic("O", 1.2075);
+    o2.SetNetCharge(1);
+    o2.SetMultiplicity(4);
+    const Molecule copy = o2;
+    Molecule assigned;
+    assigned = o2;
+    const bool ok = copy.GetNoElectrons() == 15 &&
+                    copy.GetNoAlphaElectrons() == 9 &&
+                    copy.GetNoBetaElectrons() == 6 &&
+                    assigned.GetMultiplicity() == 4 &&
+                    assigned.GetNetCharge() == 1;
+    CheckEnergy("O2+ quartet electrons survive copy and assignment",
+                ok ? 0.0 : 1.0, 0.0, 0.0);
+    bool threw = false;
+    try {
+      Molecule bad = Diatomic("O", 1.2075);
+      bad.SetMultiplicity(2);
+      bad.ValidateSpin();
+    } catch (const std::invalid_argument &) {
+      threw = true;
+    }
+    CheckEnergy("Doublet O2 (16 electrons) is rejected", threw ? 0.0 : 1.0,
+                0.0, 0.0);
+  }
+
+  fmt::print(fmt::emphasis::bold,
+             "\n--- O2 / STO-3G triplet, all orbitals active (FCI) ---\n");
+  {
+    Molecule o2 = Diatomic("O", 1.2075);
+    o2.SetMultiplicity(3);
+    Integrals::MolInts mints;
+    const CAS_Wfn wfn = Run(false, o2, "sto-3g", 16, 10, {}, &mints);
+    CheckEnergy("E(CASCI(16,10)) vs PySCF FCI", wfn.energy,
+                Reference::O2_STO3G_FCI_TRIPLET, 1e-8);
+    CheckEnergy("<S^2>", wfn.spinSquared, 2.0, 1e-8);
+    CheckEnergy("tr gamma", wfn.gamma.trace(), 16.0, 1e-10);
+    CheckEnergy("E(RDMs) vs eigenvalue", wfn.energy, wfn.rootEnergies(0),
+                1e-10);
+
+    // The string-driven sigma against the Slater-Condon Hamiltonian of every
+    // M_s = 1 determinant over the same orbitals
+    const CI::SpinOrbitalIntegrals ints{
+        wfn.C.transpose() * (mints.T + mints.V) * wfn.C,
+        Integrals::Transforms::TransformTEI(mints.eri, wfn.C)};
+    const std::vector<CI::SlaterDet> dets = CI::EnumerateAllDet(20, 9, 7);
+    const Eigen::Index n = (Eigen::Index)dets.size();
+    Eigen::MatrixXd H(n, n);
+    for (Eigen::Index i = 0; i < n; i++)
+      for (Eigen::Index j = 0; j <= i; j++)
+        H(i, j) = H(j, i) =
+            CI::CalculateHamiltonianElement(dets[i], dets[j], 10, 10, ints);
+    const Eigen::SelfAdjointEigenSolver<Eigen::MatrixXd> solver(H);
+    CheckEnergy("E(CASCI(16,10)) vs dense Slater-Condon", wfn.energy,
+                solver.eigenvalues()(0) + o2.CalculateVnn(), 1e-9);
+
+    // The sigma products and diagonal themselves (without the spin penalty)
+    const CI::FCISigma sigma(ints, 10, 9, 7, 0.0);
+    const Eigen::MatrixXd x = Eigen::MatrixXd::Random(n, 2);
+    CheckEnergy("max |sigma - H x|", (sigma(x) - H * x).cwiseAbs().maxCoeff(),
+                0.0, 1e-10);
+    CheckEnergy("max |diagonal - diag(H)|",
+                (sigma.Diagonal() - H.diagonal()).cwiseAbs().maxCoeff(), 0.0,
+                1e-10);
+  }
+
+  fmt::print(fmt::emphasis::bold, "\n--- H2O / STO-3G CASCI and CASSCF ---\n");
+  {
+    const Molecule water = Molecule::GenerateWaterMolecule();
+    BasisSet basis("sto-3g", water);
+    Integrals::MolInts mints;
+    std::stringstream ss;
+    const HF::HF_Wfn rhf =
+        HF::RHF(water, basis, 1e-10, 100, &mints, nullptr, &ss);
+    const double fci =
+        CI::CI(rhf, mints, water.CalculateVnn(), -1, nullptr, &ss).E_CI(0);
+    CheckEnergy("E(CASCI(10,7)) vs FCI", Run(false, water, "sto-3g", 10, 7).energy,
+                fci, 1e-9);
+    const CAS_Wfn all = Run(true, water, "sto-3g", 10, 7);
+    CheckEnergy("E(CASSCF(10,7)) vs FCI", all.energy, fci, 1e-9);
+    const CAS_Wfn none = Run(true, water, "sto-3g", 0, 0);
+    CheckEnergy("E(CASSCF(0,0)) vs RHF", none.energy, rhf.E_HF, 1e-9);
+    CheckConverged("CASSCF(0,0) converged, |g|", none, 1e-5);
+  }
+
+  fmt::print(fmt::emphasis::bold, "\n--- H2O / 6-31G CAS(4,4) ---\n");
+  {
+    const Molecule water = Molecule::GenerateWaterMolecule();
+    Integrals::MolInts mints;
+    const CAS_Wfn casci = Run(false, water, "6-31G", 4, 4, {}, &mints);
+    CheckEnergy("E(CASCI(4,4)) vs PySCF", casci.energy,
+                Reference::H2O_631G_CASCI_4_4, 1e-8);
+    CASOptions excited;
+    excited.root = 1;
+    CheckEnergy("E(CASCI(4,4)) first excited singlet vs PySCF",
+                Run(false, water, "6-31G", 4, 4, excited).energy,
+                Reference::H2O_631G_CASCI_4_4_ROOT1, 1e-8);
+
+    // The analytic orbital gradient against central differences of the
+    // CASCI energy over the RHF orbitals, for one rotation of each kind
+    CASOptions options;
+    options.nActiveElectrons = 4;
+    options.nActiveOrbitals = 4;
+    const StartingOrbitals start =
+        MakeStartingOrbitals(mints, water, options, nullptr, nullptr);
+    const OrbitalPartition partition = SelectActiveSpace(
+        5, 5, start.C.cols(), options);
+    const double Vnn = water.CalculateVnn();
+    const Eigen::VectorXd gradient =
+        OrbitalGradient(mints, start.C, partition, Vnn, options);
+    const auto pairs = RotationPairs(partition);
+    const Eigen::Index nI = partition.nInactive, nA = partition.nActive;
+    auto Energy = [&](Eigen::Index k, double h) {
+      Eigen::VectorXd kappa = Eigen::VectorXd::Zero(gradient.size());
+      kappa(k) = h;
+      return CASCI(mints, RotateOrbitals(start.C, mints.S, partition, kappa),
+                   partition, Vnn, options)
+          .energy;
+    };
+    const char *kinds[] = {"active-inactive", "virtual-inactive",
+                           "virtual-active"};
+    const Eigen::Index firsts[] = {0, nA * nI, nA * nI + partition.nVirtual * nI};
+    for (int kind = 0; kind < 3; kind++) {
+      // The rotation of the kind with the largest gradient
+      Eigen::Index best = firsts[kind];
+      const Eigen::Index end =
+          kind < 2 ? firsts[kind + 1] : (Eigen::Index)pairs.size();
+      for (Eigen::Index k = firsts[kind]; k < end; k++)
+        if (std::abs(gradient(k)) > std::abs(gradient(best)))
+          best = k;
+      constexpr double h = 1e-4;
+      const double numerical = (Energy(best, h) - Energy(best, -h)) / (2 * h);
+      CheckEnergy((std::string("dE/dkappa ") + kinds[kind] +
+                   " analytic vs finite difference")
+                      .c_str(),
+                  gradient(best), numerical, 1e-6);
+    }
+
+    const CAS_Wfn casscf = Run(true, water, "6-31G", 4, 4);
+    CheckEnergy("E(CASSCF(4,4)) vs PySCF", casscf.energy,
+                Reference::H2O_631G_CASSCF_4_4, 1e-8);
+    CheckConverged("CASSCF(4,4) converged, |g|", casscf, 1e-5);
+  }
+
+  fmt::print(fmt::emphasis::bold,
+             "\n--- N2 / cc-pVDZ (2.0 Angstrom) CASSCF(6,6) ---\n");
+  {
+    const CAS_Wfn casscf = Run(true, Diatomic("N", 2.0), "cc-pVDZ", 6, 6);
+    CheckEnergy("E(CASSCF(6,6)) vs PySCF", casscf.energy,
+                Reference::N2_DZ_CASSCF_6_6, 1e-7);
+    CheckConverged("CASSCF(6,6) converged, |g|", casscf, 1e-5);
+  }
+
+  fmt::print(fmt::emphasis::bold, "\n--- O2 / cc-pVDZ triplet CASSCF ---\n");
+  {
+    Molecule o2 = Diatomic("O", 1.2075);
+    o2.SetMultiplicity(3);
+    const CAS_Wfn cas86 = Run(true, o2, "cc-pVDZ", 8, 6);
+    CheckEnergy("E(CASSCF(8,6)) vs PySCF", cas86.energy,
+                Reference::O2_DZ_CASSCF_8_6, 1e-7);
+    CheckEnergy("CASSCF(8,6) <S^2>", cas86.spinSquared, 2.0, 1e-6);
+    CheckConverged("CASSCF(8,6) converged, |g|", cas86, 1e-5);
+    // The symmetric (ROHF) solution of CASSCF(2,2) is a saddle point: the
+    // stability check follows it down to a lower, symmetry-broken minimum
+    CASOptions symmetric;
+    symmetric.stabilityCheck = false;
+    const CAS_Wfn cas22 = Run(true, o2, "cc-pVDZ", 2, 2, symmetric);
+    CheckEnergy("E(CASSCF(2,2)) without the stability check vs PySCF ROHF",
+                cas22.energy, Reference::O2_DZ_ROHF, 1e-7);
+    CheckConverged("CASSCF(2,2) converged, |g|", cas22, 1e-5);
+    const CAS_Wfn broken = Run(true, o2, "cc-pVDZ", 2, 2);
+    // (at least 0.1 mEh lower: about 0.19 mEh)
+    CheckEnergy("E(CASSCF(2,2)) with the stability check - E(ROHF), capped "
+                "at -1e-4",
+                std::max(broken.energy - Reference::O2_DZ_ROHF, -1e-4), -1e-4,
+                0.0);
+    CheckEnergy("Symmetry-broken CASSCF(2,2) <S^2>", broken.spinSquared, 2.0,
+                1e-6);
+    CheckConverged("Symmetry-broken CASSCF(2,2) converged, |g|", broken, 1e-5);
   }
 
   return gFailures - before;
@@ -1420,6 +1661,8 @@ int RunRegressionTests() {
   else
     fmt::print(fg(fmt::color::crimson), "\n{} regression test(s) failed\n",
                gFailures);
+
+  RunMCSCFTests();
 
   return gFailures;
 }

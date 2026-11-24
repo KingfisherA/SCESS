@@ -4,6 +4,7 @@
 #include <boost/math/special_functions/binomial.hpp>
 //
 #include "CI.h"
+#include "StringCI.h"
 #include "Quantum/Integrals/IntegralTransforms.h"
 #include "Tensor/TensorParallel.h"
 //
@@ -557,150 +558,6 @@ namespace SCESS::CI {
         return result;
     }
     //
-    namespace {
-        //E_pq |string> = sign |target> (a+_p a_q) over the orbitals of one spin
-        struct StringReplacement {
-            uint32_t target;
-            //p + n q, the row of (pq|rs) in the n^2 x n^2 integral matrix
-            uint32_t pq;
-            double sign;
-        };
-        //
-        //Every string of nElectrons in nOrbitals orbitals, in the order of EnumerateAllDet, with every replacement
-        //E_pq of each string (including p == q)
-        struct StringSpace {
-            std::vector<OrbBitStr> strings;
-            std::vector<std::vector<StringReplacement> > replacements;
-
-            StringSpace(uint32_t nOrbitals, uint32_t nElectrons) {
-                for (auto &&combination: iter::combinations(boost::irange<uint32_t>(0, nOrbitals), nElectrons)) {
-                    OrbBitStr str = 0;
-                    for (const auto orb: combination)
-                        str |= 1ULL << orb;
-                    strings.push_back(str);
-                }
-                std::unordered_map<OrbBitStr, uint32_t> index;
-                index.reserve(strings.size());
-                for (uint32_t i = 0; i < strings.size(); i++)
-                    index.emplace(strings[i], i);
-
-                replacements.resize(strings.size());
-                for (uint32_t i = 0; i < strings.size(); i++) {
-                    const OrbBitStr str = strings[i];
-                    for (uint32_t q = 0; q < nOrbitals; q++) {
-                        if (!(str >> q & 1ULL))
-                            continue;
-                        for (uint32_t p = 0; p < nOrbitals; p++) {
-                            if (p != q && (str >> p & 1ULL))
-                                continue;
-                            const OrbBitStr target = str ^ (1ULL << q) ^ (1ULL << p);
-                            //The electrons between p and q which the moved electron passes
-                            const uint32_t lo = std::min(p, q), hi = std::max(p, q);
-                            const OrbBitStr between = hi - lo > 1 ? ((1ULL << hi) - 1) & ~((1ULL << (lo + 1)) - 1) : 0;
-                            const double sign = std::popcount(str & between) % 2 ? -1.0 : 1.0;
-                            replacements[i].push_back({index.at(target), p + nOrbitals * q, sign});
-                        }
-                    }
-                }
-            }
-        };
-        //
-        //Full CI Hamiltonian products over the alpha x beta string products of a closed-shell determinant space
-        //(Knowles & Handy, Chem. Phys. Lett. 111, 315 (1984); Olsen et al., J. Chem. Phys. 89, 2185 (1988)). A CI
-        //vector is the matrix C(I_beta, I_alpha), the determinant order of EnumerateAllDet.
-        class FCISigma {
-        public:
-            FCISigma(const SpinOrbitalIntegrals &ints, uint32_t nOrbitals, uint32_t nElectronsPerSpin)
-                : mSpace(nOrbitals, nElectronsPerSpin), mN(nOrbitals) {
-                const Index n = nOrbitals;
-                mG = Map<const MatrixXd>(ints.eri.data(), n * n, n * n);
-                //k_pq = h_pq - 1/2 sum_r (pr|rq)
-                mK = ints.h;
-                for (Index p = 0; p < n; p++)
-                    for (Index q = 0; q < n; q++)
-                        for (Index r = 0; r < n; r++)
-                            mK(p, q) -= 0.5 * ints.eri(p, r, r, q);
-            }
-
-            [[nodiscard]] Index NumStrings() const { return (Index) mSpace.strings.size(); }
-
-            MatrixXd operator()(const MatrixXd &vectors) const {
-                MatrixXd result(vectors.rows(), vectors.cols());
-                for (Index v = 0; v < vectors.cols(); v++)
-                    result.col(v) = Apply(vectors.col(v));
-                return result;
-            }
-
-        private:
-            VectorXd Apply(const VectorXd &c) const {
-                const Index nStr = NumStrings();
-                const Map<const MatrixXd> C(c.data(), nStr, nStr);
-                MatrixXd sigma = MatrixXd::Zero(nStr, nStr);
-
-                //Alpha-alpha (columns are the alpha strings) and beta-beta, which is the same on the transpose as the
-                //alpha and beta strings are the same for a closed-shell space
-                SameSpin(C, sigma);
-                const MatrixXd CT = C.transpose();
-                MatrixXd sigmaT = MatrixXd::Zero(nStr, nStr);
-                SameSpin(CT, sigmaT);
-                sigma += sigmaT.transpose();
-                OppositeSpin(C, sigma);
-
-                return Map<const VectorXd>(sigma.data(), sigma.size());
-            }
-
-            //out(:, I) += sum_J <J| sum_pq k_pq E_pq + 1/2 sum_pqrs (pq|rs) E_pq E_rs |I> in(:, J), the excitations
-            //acting on the strings of the columns
-            void SameSpin(const MatrixXd &in, MatrixXd &out) const {
-                const Index nStr = NumStrings();
-                std::vector<VectorXd> F(NumComputeThreads(), VectorXd::Zero(nStr));
-                std::vector<std::vector<uint32_t> > touched(NumComputeThreads());
-
-                ParallelForDynamic((size_t) nStr, [&](size_t I, int thread) {
-                    VectorXd &f = F[thread];
-                    std::vector<uint32_t> &t = touched[thread];
-                    auto Add = [&](uint32_t J, double value) {
-                        if (f(J) == 0.0)
-                            t.push_back(J);
-                        f(J) += value;
-                    };
-                    for (const StringReplacement &r1: mSpace.replacements[I]) {
-                        const Index p = r1.pq % mN, q = r1.pq / mN;
-                        Add(r1.target, r1.sign * mK(p, q));
-                        for (const StringReplacement &r2: mSpace.replacements[r1.target])
-                            Add(r2.target, 0.5 * r1.sign * r2.sign * mG(r1.pq, r2.pq));
-                    }
-                    for (uint32_t J: t) {
-                        if (f(J) != 0.0)
-                            out.col((Index) I) += f(J) * in.col(J);
-                        f(J) = 0.0;
-                    }
-                    t.clear();
-                });
-            }
-
-            //out(Ib, Ia) += sum (pq|rs) <Ia|E_pq|Ja> <Ib|E_rs|Jb> C(Jb, Ja)
-            void OppositeSpin(const Map<const MatrixXd> &C, MatrixXd &out) const {
-                const Index nStr = NumStrings();
-                ParallelForDynamic((size_t) nStr, [&](size_t Ia, int) {
-                    for (const StringReplacement &a: mSpace.replacements[Ia]) {
-                        const auto column = C.col(a.target);
-                        const auto g = mG.row(a.pq);
-                        for (Index Ib = 0; Ib < nStr; Ib++) {
-                            double value = 0.0;
-                            for (const StringReplacement &b: mSpace.replacements[Ib])
-                                value += b.sign * g(b.pq) * column(b.target);
-                            out(Ib, (Index) Ia) += a.sign * value;
-                        }
-                    }
-                });
-            }
-
-            StringSpace mSpace;
-            Index mN;
-            MatrixXd mG, mK;
-        };
-    }
     //
     CI_Wfn CI(const HFWfn &rhfWfn,
               const Integrals::MolInts &mints,
@@ -773,7 +630,7 @@ namespace SCESS::CI {
             if (fullCI) {
                 if (console)
                     *console << "   Davidson diagonalisation with string-driven Hamiltonian products\n";
-                const FCISigma sigma(ints, nSpatialOrbitals, nElectrons / 2);
+                const FCISigma sigma(ints, nSpatialOrbitals, nElectrons / 2, nElectrons / 2);
                 davidson = Davidson(sigma, diagonal, guess, 1e-7, 200, thread);
             } else {
                 if (console)

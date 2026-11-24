@@ -20,6 +20,7 @@ Run everything from this directory, because `mp2f12_port.py` and `gamma_scan.py`
 | `uff_check.py` | UFF force field references from RDKit: energies at embedded geometries and at RDKit's minima for `RunForceFieldTests` in `Tests.cpp` (`SCESS test uff`); needs `rdkit` instead of PySCF, about a second | — |
 | `dhf_check.py` | Dirac-Hartree-Fock energies (PySCF `scf.DHF`, same libcint version) and H₂O spinor integral norms for the DHF tests in `Tests.cpp`. Slow: PySCF here runs on one core | — |
 | `dc_check.py` | DC-MP2, DC-CCSD and DC-CCSD(T) references: the DHF spinor integrals transformed in NumPy and solved with PySCF's `GCCSD` and `gccsd_t` (H₂O, Ar, open-shell Li). An argument runs only the matching cases, e.g. `Li` | — |
+| `casscf_check.py` | CASCI and CASSCF references (PySCF `mcscf`, and `fci.direct_spin1` for an open-shell full CI): H₂O/6-31G CAS(4,4) with an excited singlet, stretched N₂/cc-pVDZ CASSCF(6,6), triplet O₂/cc-pVDZ ROHF and CASSCF(8,6), and triplet O₂/STO-3G full CI, for `RunMCSCFTests` in `Tests.cpp` (`SCESS test cas`); about 15 seconds | — |
 | `gamma_scan.py` | Geminal-exponent scan against the MRCC value in `Tests.cpp` | §8.2 |
 | `einsum_trace.cpp` | `Einsum` with a repeated index sums over both positions instead of taking the trace | §8.2 |
 | `selfjoin.cpp` | `DH::Thread::MarkAsFinished()` self-join aborts the process | §2.2 |

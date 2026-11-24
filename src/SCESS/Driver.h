@@ -4,6 +4,7 @@
 //
 #include "Quantum/CC/DiracCC.h"
 #include "Quantum/HF/DHF.h"
+#include "Quantum/MCSCF/MCSCF.h"
 #include "Quantum/Optimise/GDIIS.h"
 
 namespace SCESS {
@@ -36,7 +37,10 @@ namespace SCESS::Driver {
         CCSDT,
         CCSDT_Q,
         CCSDTQ,
-        CC_N
+        CC_N,
+        //Multireference: CI in an active space, and with the orbitals optimised (MCSCF::CASOptions)
+        CASCI,
+        CASSCF
     };
     //
     //The generic coupled cluster method CC(n) (Method::CC_N)
@@ -48,6 +52,8 @@ namespace SCESS::Driver {
     };
     //
     bool IsDiracCoulomb(Method method);
+    //CASCI or CASSCF
+    bool IsMCSCF(Method method);
     //Whether the method takes a multiplicity other than the lowest (open shells beyond a doublet)
     bool SupportsMultiplicity(Method method);
     //
@@ -69,7 +75,8 @@ namespace SCESS::Driver {
                           Optimise::Convergence convergence = Optimise::Convergence::Normal,
                           const HF::DHFOptions &dhfOptions = {},
                           const DC::ActiveSpace &active = {},
-                          const GenericCCOptions &cc = {});
+                          const GenericCCOptions &cc = {},
+                          const MCSCF::CASOptions &cas = {});
 
     // -- Self-consistent field theories --
 
@@ -98,6 +105,9 @@ namespace SCESS::Driver {
 
     //Full Configuration Interaction Driver
     void FCI(const char *basisSetName, const Molecule& mol, const char *moleculeName = nullptr);
+    //CASCI and CASSCF driver (method is one of these), for the charge and multiplicity of mol
+    void CAS(Method method, const char *basisSetName, const Molecule &mol, const char *moleculeName,
+             const MCSCF::CASOptions &options);
     //Full Configuration Interaction Quantum Monte Carlo driver
     void FCIQMC(const char *basisSetName, const Molecule& mol, const char *moleculeName = nullptr,
                 std::optional<uint64_t> seed = std::nullopt);
