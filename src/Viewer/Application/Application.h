@@ -3,6 +3,7 @@
 #include "Dahlia/Application/GraphicsApp.h"
 #include "Dahlia/Utilities/Memory.h"
 #include "Dahlia/Scene/Camera3D.h"
+#include "Viewer/GUI/ViewportEditing.h"
 
 #include <string>
 
@@ -51,8 +52,13 @@ namespace SCESS::Viewer {
         void ToggleRelax();
         //The atom drawn under a point of the viewport (nearest the camera), or -1; screen gets its centre
         int PickAtom(const ImVec2 &origin, const ImVec2 &size, const ImVec2 &point, ImVec2 *screen = nullptr) const;
-        void OpenXYZ();
+        void OpenFile();
+        //Saves the molecule (to its file, or one asked for when there is none or saveAs)
+        void SaveMolecule(bool saveAs);
         void ExportResults();
+        //The viewport's camera for the editor
+        [[nodiscard]] ViewportView MakeView(const ImVec2 &origin, const ImVec2 &size) const;
+        void SetStatus(const std::string &message);
 
         CalculationLayer *mCalcLayer = nullptr;
 
@@ -72,6 +78,8 @@ namespace SCESS::Viewer {
         bool mDraggingAtom = false;
         ImVec2 mAtomGrabOffset{0.0f, 0.0f};
         bool mViewportHovered = false;
+        //The molecule editor's handling of the viewport
+        ViewportEditor mViewportEditor;
         //Errors of the menu actions, shown in the status bar
         std::string mStatusMessage;
         double mStatusMessageTime = 0.0;

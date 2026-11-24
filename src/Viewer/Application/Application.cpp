@@ -15,6 +15,7 @@
 #include "Dahlia/Utilities/Assert.h"
 
 #include "Viewer/GUI/CalculationLayer.h"
+#include "Viewer/Session/MoleculeEditor.h"
 #include "Viewer/GUI/ImSpinner.h"
 #include "Viewer/GUI/Theme.h"
 #include "Viewer/GUI/Widgets.h"
@@ -101,17 +102,29 @@ namespace SCESS::Viewer {
     constexpr float NEAR_PLANE = 0.1f;
     constexpr float FAR_PLANE = 500.0f;
     //Bump when the panels change so the saved dock layout of an older version is replaced
-    constexpr int LAYOUT_VERSION = 2;
+    constexpr int LAYOUT_VERSION = 3;
     constexpr const char *SETTINGS_FILE = "viewer-settings.json";
 
 #ifdef __APPLE__
     constexpr const char *SHORTCUT_OPEN = "Cmd+O";
+    constexpr const char *SHORTCUT_SAVE = "Cmd+S";
+    constexpr const char *SHORTCUT_SAVE_AS = "Cmd+Shift+S";
     constexpr const char *SHORTCUT_RUN = "Cmd+R";
     constexpr const char *SHORTCUT_RELAX = "Cmd+U";
+    constexpr const char *SHORTCUT_UNDO = "Cmd+Z";
+    constexpr const char *SHORTCUT_REDO = "Cmd+Shift+Z";
+    constexpr const char *SHORTCUT_SELECT_ALL = "Cmd+A";
+    constexpr const char *SHORTCUT_CLEAN = "Cmd+Shift+C";
 #else
     constexpr const char *SHORTCUT_OPEN = "Ctrl+O";
+    constexpr const char *SHORTCUT_SAVE = "Ctrl+S";
+    constexpr const char *SHORTCUT_SAVE_AS = "Ctrl+Shift+S";
     constexpr const char *SHORTCUT_RUN = "Ctrl+R";
     constexpr const char *SHORTCUT_RELAX = "Ctrl+U";
+    constexpr const char *SHORTCUT_UNDO = "Ctrl+Z";
+    constexpr const char *SHORTCUT_REDO = "Ctrl+Shift+Z";
+    constexpr const char *SHORTCUT_SELECT_ALL = "Ctrl+A";
+    constexpr const char *SHORTCUT_CLEAN = "Ctrl+Shift+C";
 #endif
 
     // Static Variable Initilisation
@@ -199,6 +212,11 @@ namespace SCESS::Viewer {
             mFirstRun = !json.value("aboutShown", false);
             Theme::SetTextScale(json.value("textScale", 1.0f));
             ctx.energyUnit = json.value("energyUnit", ctx.energyUnit);
+            if (json.contains("editor")) {
+                MoleculeEditor::Options &options = mCalcLayer->Editor().options;
+                options.autoHydrogens = json["editor"].value("autoHydrogens", options.autoHydrogens);
+                options.relaxAfterEdits = json["editor"].value("relaxAfterEdits", options.relaxAfterEdits);
+            }
             for (const auto &file: json.value("recentFiles", std::vector<std::string>{}))
                 ctx.recentFiles.push_back(file);
             if (json.contains("panels")) {
@@ -209,6 +227,7 @@ namespace SCESS::Viewer {
                 ctx.showOrbitals = panels.value("orbitals", true);
                 ctx.showMonitor = panels.value("monitor", true);
                 ctx.showConsole = panels.value("console", true);
+                ctx.showBuilder = panels.value("builder", true);
             }
             SceneStyle &style = mCalcLayer->Renderer().Style();
             if (json.contains("background") && json["background"].is_array() && json["background"].size() == 3)
@@ -230,7 +249,12 @@ namespace SCESS::Viewer {
         json["recentFiles"] = ctx.recentFiles;
         json["panels"] = {
             {"molecule", ctx.showMolecule}, {"setup", ctx.showSetup}, {"results", ctx.showResults},
-            {"orbitals", ctx.showOrbitals}, {"monitor", ctx.showMonitor}, {"console", ctx.showConsole}
+            {"orbitals", ctx.showOrbitals}, {"monitor", ctx.showMonitor}, {"console", ctx.showConsole},
+            {"builder", ctx.showBuilder}
+        };
+        const MoleculeEditor::Options &editorOptions = mCalcLayer->Editor().options;
+        json["editor"] = {
+            {"autoHydrogens", editorOptions.autoHydrogens}, {"relaxAfterEdits", editorOptions.relaxAfterEdits}
         };
         json["background"] = {style.background.x, style.background.y, style.background.z};
 
@@ -305,12 +329,39 @@ namespace SCESS::Viewer {
         return picked;
     }
 
-    void Application::OpenXYZ() {
+    void Application::SetStatus(const std::string &message) {
+        mStatusMessage = message;
+        mStatusMessageTime = ImGui::GetTime();
+    }
+
+    void Application::OpenFile() {
         std::string error;
-        if (!mCalcLayer->Context().OpenXYZ(error)) {
-            mStatusMessage = error;
-            mStatusMessageTime = ImGui::GetTime();
-        }
+        if (!mCalcLayer->Context().OpenFile(error) || !error.empty())
+            SetStatus(error);
+    }
+
+    void Application::SaveMolecule(bool saveAs) {
+        ViewerContext &ctx = mCalcLayer->Context();
+        std::string error;
+        const bool saved = saveAs ? ctx.SaveAs(error) : ctx.Save(error);
+        if (!saved)
+            SetStatus(error);
+        else if (!ctx.currentFile.empty())
+            SetStatus("Saved " + ctx.currentFile);
+    }
+
+    ViewportView Application::MakeView(const ImVec2 &origin, const ImVec2 &size) const {
+        ViewportView view;
+        view.origin = origin;
+        view.size = size;
+        view.projection = mProjectionMatrix;
+        view.view = mCam.GetViewMatrix();
+        const glm::vec3 centre = mCam.GetCentrePosition(), eye = mCam.GetActualPosition();
+        view.cameraCentre = {centre.x, centre.y, centre.z};
+        const glm::vec3 towards = glm::length(eye - centre) > 1e-6f ? glm::normalize(eye - centre)
+                                                                      : glm::vec3(0.0f, 0.0f, 1.0f);
+        view.towardsCamera = {towards.x, towards.y, towards.z};
+        return view;
     }
 
     void Application::ExportResults() {
@@ -342,7 +393,14 @@ namespace SCESS::Viewer {
         CalculationSession &session = mCalcLayer->Session();
         //ImGuiMod_Ctrl is the command key on macOS
         if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_O) && !session.IsRunning())
-            OpenXYZ();
+            OpenFile();
+        if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_S) && session.GetMolecule())
+            SaveMolecule(false);
+        if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_S) && session.GetMolecule())
+            SaveMolecule(true);
+        if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_C) && !session.IsRunning())
+            mCalcLayer->Editor().Clean(mCalcLayer->Context(), false);
+        mViewportEditor.HandleKeys(mCalcLayer->Context(), mViewportHovered);
         if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_R) && session.CanStart())
             session.Start();
         if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_U) && !session.IsRunning() && session.GetMolecule())
@@ -350,7 +408,10 @@ namespace SCESS::Viewer {
         if (session.IsRunning() && !ImGui::GetIO().WantTextInput && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup) &&
             ImGui::IsKeyPressed(ImGuiKey_Escape, false))
             session.RequestStop();
-        if (mViewportHovered && !ImGui::GetIO().WantTextInput && ImGui::IsKeyPressed(ImGuiKey_F, false))
+        //In edit mode F over an atom makes it fluorine
+        const bool overAtom = mCalcLayer->Editor().editMode && mViewportEditor.HoveredAtom() >= 0;
+        if (mViewportHovered && !overAtom && !ImGui::GetIO().WantTextInput && !ImGui::GetIO().KeyCtrl &&
+            ImGui::IsKeyPressed(ImGuiKey_F, false))
             FrameMolecule();
     }
 
@@ -363,9 +424,12 @@ namespace SCESS::Viewer {
         SceneRenderer &renderer = mCalcLayer->Renderer();
         const bool running = session.IsRunning();
 
+        MoleculeEditor &editor = mCalcLayer->Editor();
         if (ImGui::BeginMenu("File")) {
-            if (ImGui::MenuItem("Open XYZ...", SHORTCUT_OPEN, false, !running))
-                OpenXYZ();
+            if (ImGui::MenuItem("New Molecule", nullptr, false, !running))
+                ctx.NewMolecule();
+            if (ImGui::MenuItem("Open...", SHORTCUT_OPEN, false, !running))
+                OpenFile();
             if (ImGui::BeginMenu("Examples", !running)) {
                 for (const ExampleMolecule &example: ExampleMolecules())
                     if (ImGui::MenuItem(example.name))
@@ -377,16 +441,19 @@ namespace SCESS::Viewer {
                 for (const std::string &file: recent)
                     if (ImGui::MenuItem(file.c_str())) {
                         std::string error;
-                        if (!ctx.LoadXYZ(file, error)) {
-                            mStatusMessage = error;
-                            mStatusMessageTime = ImGui::GetTime();
-                        }
+                        if (!ctx.LoadFile(file, error) || !error.empty())
+                            SetStatus(error);
                     }
                 ImGui::Separator();
                 if (ImGui::MenuItem("Clear Recent"))
                     ctx.recentFiles.clear();
                 ImGui::EndMenu();
             }
+            ImGui::Separator();
+            if (ImGui::MenuItem("Save Molecule", SHORTCUT_SAVE, false, session.GetMolecule() != nullptr))
+                SaveMolecule(false);
+            if (ImGui::MenuItem("Save Molecule As...", SHORTCUT_SAVE_AS, false, session.GetMolecule() != nullptr))
+                SaveMolecule(true);
             ImGui::Separator();
             if (ImGui::MenuItem("Export Results (CSV)...", nullptr, false, !session.History().empty()))
                 ExportResults();
@@ -400,6 +467,41 @@ namespace SCESS::Viewer {
             ImGui::Separator();
             if (ImGui::MenuItem("Quit"))
                 mIsRunning = false;
+            ImGui::EndMenu();
+        }
+
+        if (ImGui::BeginMenu("Edit")) {
+            if (ImGui::MenuItem(editor.CanUndo() ? ("Undo " + editor.UndoLabel()).c_str() : "Undo", SHORTCUT_UNDO,
+                                false, editor.CanUndo() && !running))
+                editor.Undo(ctx);
+            if (ImGui::MenuItem(editor.CanRedo() ? ("Redo " + editor.RedoLabel()).c_str() : "Redo", SHORTCUT_REDO,
+                                false, editor.CanRedo() && !running))
+                editor.Redo(ctx);
+            ImGui::Separator();
+            ImGui::MenuItem("Edit Molecule", "E", &editor.editMode);
+            if (ImGui::BeginMenu("Tool")) {
+                for (const EditTool tool: {EditTool::Draw, EditTool::Select, EditTool::Move, EditTool::Fragment,
+                                           EditTool::Erase})
+                    if (ImGui::MenuItem(EditToolName(tool), nullptr, editor.tool == tool)) {
+                        editor.tool = tool;
+                        editor.editMode = true;
+                    }
+                ImGui::EndMenu();
+            }
+            ImGui::Separator();
+            if (ImGui::MenuItem("Select All", SHORTCUT_SELECT_ALL, false, !running))
+                editor.SelectAll();
+            if (ImGui::MenuItem("Select None", "Esc", false, editor.HasSelection()))
+                editor.ClearSelection();
+            if (ImGui::MenuItem("Delete Selection", "Delete", false, editor.HasSelection() && !running))
+                editor.DeleteSelection(ctx);
+            ImGui::Separator();
+            if (ImGui::MenuItem("Add Hydrogens", nullptr, false, !running))
+                editor.AddHydrogens(ctx);
+            if (ImGui::MenuItem("Remove Hydrogens", nullptr, false, !running))
+                editor.RemoveHydrogens(ctx);
+            if (ImGui::MenuItem("Clean Geometry (UFF)", SHORTCUT_CLEAN, false, !running))
+                editor.Clean(ctx, false);
             ImGui::EndMenu();
         }
 
@@ -420,6 +522,7 @@ namespace SCESS::Viewer {
 
         if (ImGui::BeginMenu("View")) {
             ImGui::MenuItem(PanelName::MOLECULE, nullptr, &ctx.showMolecule);
+            ImGui::MenuItem(PanelName::BUILDER, nullptr, &ctx.showBuilder);
             ImGui::MenuItem(PanelName::SETUP, nullptr, &ctx.showSetup);
             ImGui::MenuItem(PanelName::RESULTS, nullptr, &ctx.showResults);
             ImGui::MenuItem(PanelName::ORBITALS, nullptr, &ctx.showOrbitals);
@@ -498,13 +601,20 @@ namespace SCESS::Viewer {
                                ImGuiButtonFlags_MouseButtonMiddle);
         const bool hovered = ImGui::IsItemHovered();
         const bool active = ImGui::IsItemActive();
+        const bool activated = ImGui::IsItemActivated();
         mViewportHovered = hovered || active;
 
         const ImGuiIO &io = ImGui::GetIO();
+        ViewerContext &ctx = mCalcLayer->Context();
+
+        //In edit mode the editor takes the left and right clicks and drags from atoms; drags from empty space
+        //still move the camera
+        const ViewportView view = MakeView(origin, mViewPortPanelSize);
+        const bool editorHasMouse = mViewportEditor.HandleMouse(ctx, view, hovered, activated);
+        mViewportEditor.UpdateHighlights(ctx);
 
         //Alt (Option) + left drag moves the atom under the mouse in the plane of the screen, and the force field
         //relaxes the others around it
-        ViewerContext &ctx = mCalcLayer->Context();
         ForceFieldTool &forceField = ctx.forceField;
         if (ImGui::IsItemActivated() && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && io.KeyAlt) {
             ImVec2 centre;
@@ -541,7 +651,7 @@ namespace SCESS::Viewer {
             }
         }
 
-        if (active && !mDraggingAtom) {
+        if (active && !mDraggingAtom && !editorHasMouse) {
             if (mViewportDragButton < 0)
                 for (int b = 0; b < 3; b++)
                     if (ImGui::IsMouseDown(b)) {
@@ -572,6 +682,7 @@ namespace SCESS::Viewer {
         SceneRenderer &renderer = mCalcLayer->Renderer();
         SceneStyle &style = renderer.Style();
         CalculationSession &session = mCalcLayer->Session();
+        ViewerContext &ctxRef = mCalcLayer->Context();
         const Molecule *molecule = renderer.GetMolecule();
         const ImGuiStyle &imStyle = ImGui::GetStyle();
         const float pad = imStyle.WindowPadding.x;
@@ -627,9 +738,12 @@ namespace SCESS::Viewer {
                 drawList->AddCircle(hoveredScreen, hoveredRadius + 2.0f, ImGui::GetColorU32(Theme::Colour::Accent),
                                     0, 2.0f);
                 const Eigen::Vector3d angstrom = atom.GetPos() / ANGSTROM_2_BOHR;
-                ImGui::SetTooltip("%s%d  %s\n(%.4f, %.4f, %.4f) angstrom%s", atom.GetAtomSymbol().c_str(),
-                                  hoveredAtom + 1, element.name.c_str(), angstrom.x(), angstrom.y(), angstrom.z(),
-                                  session.IsRunning() ? "" : "\nAlt/Option + drag to move it");
+                const bool editing = mCalcLayer->Editor().editMode && !session.IsRunning();
+                if (!mViewportEditor.IsBusy())
+                    ImGui::SetTooltip("%s%d  %s\n(%.4f, %.4f, %.4f) angstrom%s%s", atom.GetAtomSymbol().c_str(),
+                                      hoveredAtom + 1, element.name.c_str(), angstrom.x(), angstrom.y(),
+                                      angstrom.z(), session.IsRunning() ? "" : "\nAlt/Option + drag to move it",
+                                      editing ? (std::string("\n") + mViewportEditor.AtomHint(ctxRef)).c_str() : "");
             }
             //The atom being dragged
             if (const std::optional<size_t> dragged = mCalcLayer->Context().forceField.DraggedAtom();
@@ -643,12 +757,24 @@ namespace SCESS::Viewer {
                     drawList->AddCircle(centre, radius + 3.0f, ImGui::GetColorU32(Theme::Colour::Accent), 0, 3.0f);
                 }
             }
+            if (molecule->GetNoAtoms() == 0) {
+                const char *text = mCalcLayer->Editor().editMode
+                                       ? "Click to place an atom (choose the element in the Builder panel)"
+                                       : "An empty molecule: press E or Edit molecule in the Builder panel to draw";
+                const ImVec2 textSize = ImGui::CalcTextSize(text);
+                drawList->AddText({origin.x + (size.x - textSize.x) * 0.5f, origin.y + (size.y - textSize.y) * 0.5f},
+                                  ImGui::GetColorU32(Theme::Colour::Muted), text);
+            }
         } else {
-            const char *text = "Open an XYZ file (File > Open XYZ...) or choose an example in the Molecule panel";
+            const char *text = "Open a molecule file (File > Open...), choose an example in the Molecule panel, or "
+                    "draw one (File > New Molecule)";
             const ImVec2 textSize = ImGui::CalcTextSize(text);
             drawList->AddText({origin.x + (size.x - textSize.x) * 0.5f, origin.y + (size.y - textSize.y) * 0.5f},
                               ImGui::GetColorU32(Theme::Colour::Muted), text);
         }
+
+        // -- The molecule editor --
+        mViewportEditor.DrawOverlay(ctxRef, MakeView(origin, size), drawList);
 
         // -- Axes --
         {
@@ -683,6 +809,17 @@ namespace SCESS::Viewer {
             FrameMolecule();
         Widgets::ItemTooltip("Point the camera at the molecule (F)");
         ImGui::SameLine();
+        {
+            MoleculeEditor &editor = mCalcLayer->Editor();
+            ImGui::PushStyleColor(ImGuiCol_Button, editor.editMode ? ImVec4{0.20f, 0.36f, 0.52f, 0.85f}
+                                                                   : ImVec4{0.10f, 0.11f, 0.12f, 0.75f});
+            if (ImGui::Button("Edit"))
+                editor.editMode = !editor.editMode;
+            ImGui::PopStyleColor();
+            Widgets::ItemTooltip("Edit the molecule: draw, select and move atoms with the tools of the Builder "
+                                 "panel (E)");
+            ImGui::SameLine();
+        }
         const bool ballStick = style.moleculeStyle == MoleculeStyle::BallStick;
         if (ImGui::Button(ballStick ? "Ball & stick" : "Space filling")) {
             style.moleculeStyle = ballStick ? MoleculeStyle::SpaceFill : MoleculeStyle::BallStick;
@@ -856,9 +993,19 @@ namespace SCESS::Viewer {
                 {"Right drag", "Pan"},
                 {"Shift + drag, scroll", "Zoom"},
                 {"F", "Frame the molecule (viewport hovered)"},
+                {"E", "Edit the molecule (viewport hovered)"},
+                {"Editing: left click / drag", "Use the tool: draw, select, move, attach a fragment, erase"},
+                {"Editing: right click", "Delete the atom or bond (Draw and Erase tools)"},
+                {"Editing: D S M G X", "Draw, Select, Move, Fragment, Erase tools"},
+                {"Editing: atom + H C N O F P S B I K L R", "Change its element (L = Cl, R = Br)"},
+                {"Editing: 1 2 3 4", "Single, double, triple, aromatic bonds (sets the bond under the mouse)"},
+                {"Editing: Delete, Ctrl/Cmd + A, Esc", "Delete, select all, select none"},
+                {"Ctrl/Cmd + Z, Ctrl/Cmd + Shift + Z", "Undo, redo"},
+                {"Ctrl/Cmd + Shift + C", "Clean the geometry with UFF and the bonds drawn"},
+                {"Ctrl/Cmd + S, Ctrl/Cmd + Shift + S", "Save the molecule, save it as (any format)"},
                 {"Alt/Option + left drag", "Move an atom (UFF relaxes the others)"},
                 {"Ctrl/Cmd + U", "Relax the geometry with the UFF force field"},
-                {"Ctrl/Cmd + O", "Open an XYZ file"},
+                {"Ctrl/Cmd + O", "Open a molecule file"},
                 {"Ctrl/Cmd + R", "Run the calculation"},
                 {"Esc", "Stop the running calculation"},
                 {"Up / Down", "Previous / next orbital (Orbitals panel focused)"},

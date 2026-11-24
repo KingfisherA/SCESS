@@ -163,7 +163,7 @@ namespace SCESS::Viewer {
 
         // -- Choosing a molecule --
         ImGui::BeginDisabled(session.IsRunning());
-        const float openWidth = ImGui::CalcTextSize("Open XYZ...").x + ImGui::GetStyle().FramePadding.x * 2.0f;
+        const float openWidth = ImGui::CalcTextSize("Open...").x + ImGui::GetStyle().FramePadding.x * 2.0f;
         ImGui::SetNextItemWidth(-(openWidth + ImGui::GetStyle().ItemSpacing.x));
         const std::string preview = molecule ? session.GetMoleculeName() : "Choose a molecule";
         if (ImGui::BeginCombo("##molecule", preview.c_str(), ImGuiComboFlags_HeightLarge)) {
@@ -177,8 +177,8 @@ namespace SCESS::Viewer {
                 ImGui::SeparatorText("Assets/Molecules");
                 for (const std::string &file: assetFiles) {
                     const std::string name = boost::filesystem::path(file).stem().string();
-                    if (ImGui::Selectable((name + "##asset").c_str()))
-                        ctx.LoadXYZ(file, mError);
+                    if (ImGui::Selectable((name + "##asset" + file).c_str()))
+                        ctx.LoadFile(file, mError);
                 }
             }
 
@@ -187,15 +187,36 @@ namespace SCESS::Viewer {
                 const std::vector<std::string> recent = ctx.recentFiles;
                 for (const std::string &file: recent) {
                     if (ImGui::Selectable((boost::filesystem::path(file).filename().string() + "##" + file).c_str()))
-                        ctx.LoadXYZ(file, mError);
+                        ctx.LoadFile(file, mError);
                     Widgets::ItemTooltip(file.c_str());
                 }
             }
             ImGui::EndCombo();
         }
         ImGui::SameLine();
-        if (ImGui::Button("Open XYZ..."))
-            ctx.OpenXYZ(mError);
+        if (ImGui::Button("Open..."))
+            ctx.OpenFile(mError);
+        Widgets::ItemTooltip("Open a molecule file: XYZ, MDL Molfile and SD, PDB, MOL2, CML, SMILES, Z-matrix, the "
+                             "inputs of Gaussian, ORCA, Q-Chem and NWChem, Gaussian and ORCA outputs, or Turbomole "
+                             "coord");
+        //A file of several molecules (an SD file, an XYZ trajectory, PDB models)
+        if (ctx.fileRecords.size() > 1) {
+            const Chem::Structure &shown = ctx.fileRecords[std::min(ctx.fileRecord, ctx.fileRecords.size() - 1)];
+            const std::string label = std::to_string(ctx.fileRecord + 1) + " of " +
+                                      std::to_string(ctx.fileRecords.size()) + ": " + shown.Title();
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            if (ImGui::BeginCombo("##record", label.c_str(), ImGuiComboFlags_HeightLarge)) {
+                for (size_t i = 0; i < ctx.fileRecords.size(); i++) {
+                    const Chem::Structure &r = ctx.fileRecords[i];
+                    const std::string item = std::to_string(i + 1) + ": " + r.Title() + " (" + r.Formula() + ")##" +
+                                             std::to_string(i);
+                    if (ImGui::Selectable(item.c_str(), i == ctx.fileRecord))
+                        ctx.ShowRecord(i);
+                }
+                ImGui::EndCombo();
+            }
+            Widgets::ItemTooltip("The molecules of the file opened");
+        }
         ImGui::EndDisabled();
         if (session.IsRunning())
             Widgets::ItemTooltip("The molecule cannot be changed while a calculation is running");
@@ -211,7 +232,8 @@ namespace SCESS::Viewer {
         if (!molecule) {
             ImGui::Spacing();
             Widgets::ColouredWrappedText(Theme::Colour::Muted,
-                                         "Choose an example molecule or open an XYZ file (coordinates in angstrom).");
+                                         "Choose an example molecule, open a molecule file or draw one in the "
+                                         "Builder panel.");
             ImGui::End();
             return;
         }

@@ -2,6 +2,7 @@
 //
 #include <algorithm>
 #include <cfloat>
+#include <optional>
 #ifndef GLM_ENABLE_EXPERIMENTAL // Defined by the Dahlia target
 #define GLM_ENABLE_EXPERIMENTAL
 #endif
@@ -46,8 +47,8 @@ namespace SCESS::Viewer {
             glm::vec4 lightModel; //xyz = direction to the light in model space
         };
 
-        //Floats per atom in the molecule instance buffer: (scale) (translation xyz) (colour rgb)
-        constexpr uint32_t MOLECULE_INSTANCE_FLOATS = 7;
+        //Floats per atom in the molecule instance buffer: (scale) (translation xyz) (colour rgb) (highlight)
+        constexpr uint32_t MOLECULE_INSTANCE_FLOATS = 8;
         //Vertex buffer binding for the molecule instance data. GPUMesh::Draw binds the mesh's own attributes to
         //bindings 0-2, so this must lie outside that range.
         constexpr uint32_t MOLECULE_INSTANCE_BINDING = 3;
@@ -56,6 +57,8 @@ namespace SCESS::Viewer {
         constexpr float SPACE_FILL_SCALE = 0.6f;
         constexpr float BALL_STICK_SCALE = 0.22f;
         constexpr float BOND_RADIUS = 0.17f;
+        //The highlight colour (Theme::Colour::Accent)
+        constexpr glm::vec3 HIGHLIGHT{0.33f, 0.62f, 0.90f};
 
         glm::vec3 ToGLM(const Eigen::Vector3d &v) {
             return {(float) v.x(), (float) v.y(), (float) v.z()};
@@ -146,7 +149,9 @@ namespace SCESS::Viewer {
                 // Atom Translation
                 {2, MOLECULE_INSTANCE_BINDING, Format::RGB32F, 1 * sizeof(float)},
                 // Atom Colour
-                {3, MOLECULE_INSTANCE_BINDING, Format::RGB32F, 4 * sizeof(float)}
+                {3, MOLECULE_INSTANCE_BINDING, Format::RGB32F, 4 * sizeof(float)},
+                // Highlight
+                {4, MOLECULE_INSTANCE_BINDING, Format::R32F, 7 * sizeof(float)}
             };
             desc.pushConstantSize = sizeof(MoleculePushConstants);
             mMoleculePipeline = GraphicsPipeline::Create(desc);
@@ -200,8 +205,9 @@ namespace SCESS::Viewer {
 
         if (drawMolecule && mStyle.moleculeStyle == MoleculeStyle::BallStick && !mBonds.empty()) {
             cmd.BindPipeline(*mBondPipeline);
-            //Each bond is two half cylinders coloured by the atom at their end
-            const auto drawHalf = [&](const glm::vec3 &from, const glm::vec3 &to, const glm::vec3 &colour) {
+            //Each bond is two half cylinders coloured by the atom at their end, scaled in radius
+            const auto drawHalf = [&](const glm::vec3 &from, const glm::vec3 &to, const glm::vec3 &colour,
+                                      float radius) {
                 const glm::vec3 dir = to - from;
                 const float length = glm::length(dir);
                 if (length < 1e-6f)
@@ -211,7 +217,7 @@ namespace SCESS::Viewer {
                                                ? glm::mat3(1.0f, 0.0f, 0.0f, 0.0f, -1.0f, 0.0f, 0.0f, 0.0f, -1.0f)
                                                : CalculateBondRotMatrix(dir / length, {0.0f, 0.0f, 1.0f});
                 const glm::mat4 model = glm::translate(from + dir * 0.5f) * glm::mat4(rotation) *
-                                        glm::scale(glm::vec3(1.0f, 1.0f, length));
+                                        glm::scale(glm::vec3(radius, radius, length));
                 const glm::vec3 lightModel = glm::transpose(rotation) * lightDir;
                 cmd.PushConstants(BondPushConstants{
                     pvMatrix * model, glm::vec4(colour, mStyle.moleculeOpacity), glm::vec4(lightModel, 0.0f)
@@ -219,13 +225,48 @@ namespace SCESS::Viewer {
                 mBondMesh->Draw(cmd);
             };
 
-            for (const BondPair &bond: mBonds) {
-                const Atom &a1 = mMolecule->GetAtom(bond.atom1);
-                const Atom &a2 = mMolecule->GetAtom(bond.atom2);
+            const glm::vec3 viewDirection = glm::normalize(cam.GetActualPosition() - cam.GetCentrePosition());
+            for (const Chem::StructBond &bond: mBonds) {
+                if (bond.a >= mMolecule->GetNoAtoms() || bond.b >= mMolecule->GetNoAtoms())
+                    continue;
+                const Atom &a1 = mMolecule->GetAtom(bond.a);
+                const Atom &a2 = mMolecule->GetAtom(bond.b);
                 const glm::vec3 p1 = ToGLM(a1.GetPos()), p2 = ToGLM(a2.GetPos());
-                const glm::vec3 mid = 0.5f * (p1 + p2);
-                drawHalf(p1, mid, Elements::Get(a1.GetAtomSymbol()).colour);
-                drawHalf(mid, p2, Elements::Get(a2.GetAtomSymbol()).colour);
+                const bool highlighted = std::ranges::find(mBondHighlights, std::pair<size_t, size_t>(std::minmax(bond.a, bond.b))) !=
+                                         mBondHighlights.end();
+                const auto Colour = [&](const Atom &a) {
+                    const glm::vec3 c = Elements::Get(a.GetAtomSymbol()).colour;
+                    return highlighted ? glm::mix(c, HIGHLIGHT, 0.6f) : c;
+                };
+                const glm::vec3 c1 = Colour(a1), c2 = Colour(a2);
+                //A cylinder offset sideways by `offset` (bohr), shortened to `fraction` of the bond about its middle
+                const auto Cylinder = [&](float offset, float radius, float fraction = 1.0f) {
+                    const glm::vec3 side = offset == 0.0f ? glm::vec3(0.0f)
+                                                          : offset * BondPlaneOffset(bond, viewDirection);
+                    const glm::vec3 mid = 0.5f * (p1 + p2) + side;
+                    const glm::vec3 half = 0.5f * fraction * (p2 - p1);
+                    drawHalf(mid - half, mid, c1, radius);
+                    drawHalf(mid, mid + half, c2, radius);
+                };
+                switch (bond.order) {
+                    case Chem::BondOrder::Single:
+                        Cylinder(0.0f, 1.0f);
+                        break;
+                    case Chem::BondOrder::Double:
+                        Cylinder(-0.14f, 0.55f);
+                        Cylinder(0.14f, 0.55f);
+                        break;
+                    case Chem::BondOrder::Triple:
+                        Cylinder(0.0f, 0.45f);
+                        Cylinder(-0.2f, 0.45f);
+                        Cylinder(0.2f, 0.45f);
+                        break;
+                    case Chem::BondOrder::Aromatic:
+                        //A full bond and a thin, shorter one on the side of the ring
+                        Cylinder(-0.05f, 0.8f);
+                        Cylinder(0.2f, 0.35f, 0.6f);
+                        break;
+                }
             }
         }
 
@@ -244,11 +285,79 @@ namespace SCESS::Viewer {
         drawIsosurface(mNegativeBuffer, mStyle.negativeLobe);
     }
 
-    void SceneRenderer::SetMolecule(std::shared_ptr<const Molecule> molecule) {
+    void SceneRenderer::SetMolecule(std::shared_ptr<const Molecule> molecule,
+                                    const std::vector<Chem::StructBond> *bonds) {
+        const bool sameAtoms = mMolecule && molecule && mMolecule->GetNoAtoms() == molecule->GetNoAtoms() &&
+                               std::ranges::equal(mMolecule->GetAtoms(), molecule->GetAtoms(), {},
+                                                  &Atom::GetCharge, &Atom::GetCharge);
         mMolecule = std::move(molecule);
-        mBonds = mMolecule ? Elements::FindBonds(*mMolecule) : std::vector<BondPair>{};
+        if (bonds) {
+            mBonds = *bonds;
+            mExplicitBonds = true;
+        } else if (!(mExplicitBonds && sameAtoms)) {
+            mBonds.clear();
+            mExplicitBonds = false;
+            if (mMolecule)
+                for (const BondPair &b: Elements::FindBonds(*mMolecule))
+                    mBonds.push_back({b.atom1, b.atom2, Chem::BondOrder::Single});
+        }
+        const size_t n = mMolecule ? mMolecule->GetNoAtoms() : 0;
+        mNeighbours.assign(n, {});
+        for (const Chem::StructBond &b: mBonds)
+            if (b.a < n && b.b < n) {
+                mNeighbours[b.a].push_back(b.b);
+                mNeighbours[b.b].push_back(b.a);
+            }
+        if (mAtomHighlights.size() != n)
+            mAtomHighlights.assign(n, 0);
         ClearIsosurface();
         UploadMolecule();
+    }
+
+    void SceneRenderer::SetHighlights(std::vector<uint8_t> atoms, std::vector<std::pair<size_t, size_t> > bonds) {
+        for (auto &[a, b]: bonds)
+            std::tie(a, b) = std::minmax(a, b);
+        if (mMolecule)
+            atoms.resize(mMolecule->GetNoAtoms(), 0);
+        mBondHighlights = std::move(bonds);
+        if (atoms == mAtomHighlights)
+            return;
+        mAtomHighlights = std::move(atoms);
+        UploadMolecule();
+    }
+
+    glm::vec3 SceneRenderer::BondPlaneOffset(const Chem::StructBond &bond, const glm::vec3 &viewDirection) const {
+        const glm::vec3 p1 = ToGLM(mMolecule->GetAtom(bond.a).GetPos()), p2 = ToGLM(mMolecule->GetAtom(bond.b).GetPos());
+        const glm::vec3 axis = glm::normalize(p2 - p1);
+        //Towards a neighbour (an aromatic one for an aromatic bond, so the inner line is inside the ring)
+        std::optional<glm::vec3> best;
+        for (const size_t end: {bond.a, bond.b})
+            for (const size_t n: mNeighbours[end]) {
+                if (n == bond.a || n == bond.b)
+                    continue;
+                bool aromaticNeighbour = false;
+                if (bond.order == Chem::BondOrder::Aromatic)
+                    for (const Chem::StructBond &other: mBonds)
+                        if (other.Joins(end, n) && other.order == Chem::BondOrder::Aromatic)
+                            aromaticNeighbour = true;
+                glm::vec3 v = ToGLM(mMolecule->GetAtom(n).GetPos()) - ToGLM(mMolecule->GetAtom(end).GetPos());
+                v -= glm::dot(v, axis) * axis;
+                if (glm::length(v) < 1e-4f)
+                    continue;
+                if (!best || aromaticNeighbour) {
+                    best = glm::normalize(v);
+                    if (aromaticNeighbour)
+                        return *best;
+                }
+            }
+        if (best)
+            return *best;
+        glm::vec3 side = glm::cross(axis, viewDirection);
+        if (glm::length(side) < 1e-4f)
+            side = glm::cross(axis, glm::vec3(0.0f, 1.0f, 0.0f));
+        if (glm::length(side) < 1e-4f)
+            side = glm::vec3(1.0f, 0.0f, 0.0f);
+        return glm::normalize(side);
     }
 
     void SceneRenderer::OnMoleculeStyleChanged() {
@@ -280,6 +389,7 @@ namespace SCESS::Viewer {
             atom[4] = colour.x;
             atom[5] = colour.y;
             atom[6] = colour.z;
+            atom[7] = i < mAtomHighlights.size() ? (float) mAtomHighlights[i] : 0.0f;
         }
         mMoleculeBuffer.Queue(data.data(), data.size());
     }

@@ -22,13 +22,20 @@ namespace SCESS::Viewer {
         if (mUFF && current == mMolecule)
             return true;
         try {
-            auto uff = std::make_unique<ForceField::UFF>(*current);
+            std::unique_ptr<ForceField::UFF> uff;
+            if (topologySource)
+                if (std::optional<ForceField::Topology> topology = topologySource(*current))
+                    uff = std::make_unique<ForceField::UFF>(*current, std::move(*topology));
+            if (!uff)
+                uff = std::make_unique<ForceField::UFF>(*current);
             mX = ForceField::UFF::Coordinates(*current);
             mMinimiser = std::make_unique<ForceField::Minimiser>(
                 [field = uff.get()](const Eigen::VectorXd &x, Eigen::VectorXd &gradient) {
                     return field->Energy(x, &gradient);
                 }, mX, mOptions.minimiser);
             mUFF = std::move(uff);
+            if (mPinned.size() == current->GetNoAtoms())
+                mMinimiser->SetFixedAtoms(mPinned);
         } catch (const std::exception &e) {
             mError = std::string("UFF cannot describe this molecule: ") + e.what();
             Reset();
@@ -51,8 +58,21 @@ namespace SCESS::Viewer {
             [field = mUFF.get()](const Eigen::VectorXd &x, Eigen::VectorXd &gradient) {
                 return field->Energy(x, &gradient);
             }, mX, mOptions.minimiser);
+        mMinimiser->SetFixedAtoms(Fixed());
         mRelaxing = mMinimiser->IsRunning();
         return true;
+    }
+
+    void ForceFieldTool::SetPinnedAtoms(std::vector<bool> pinned) {
+        mPinned = std::move(pinned);
+        if (mMinimiser && !mDragAtom)
+            mMinimiser->SetFixedAtoms(Fixed());
+    }
+
+    std::vector<bool> ForceFieldTool::Fixed() const {
+        if (!mMolecule || mPinned.size() != mMolecule->GetNoAtoms())
+            return {};
+        return mPinned;
     }
 
     void ForceFieldTool::Stop() {
@@ -65,7 +85,8 @@ namespace SCESS::Viewer {
         mDragAtom = atom;
         mDragTarget = mX.segment<3>(3 * (Eigen::Index) atom);
         mDragMoved = false;
-        std::vector<bool> fixed(mMolecule->GetNoAtoms(), false);
+        std::vector<bool> fixed = Fixed();
+        fixed.resize(mMolecule->GetNoAtoms(), false);
         fixed[atom] = true;
         mMinimiser->SetFixedAtoms(std::move(fixed));
         return true;
@@ -83,7 +104,7 @@ namespace SCESS::Viewer {
             return;
         mDragAtom.reset();
         if (mMinimiser) {
-            mMinimiser->SetFixedAtoms({});
+            mMinimiser->SetFixedAtoms(Fixed());
             //Let the whole molecule settle around where the atom was put
             mRelaxing = mOptions.relaxWhileDragging && mMinimiser->IsRunning();
         }
@@ -167,7 +188,10 @@ namespace SCESS::Viewer {
         if (mTypesVersion != session.GetMoleculeVersion()) {
             mTypesVersion = session.GetMoleculeVersion();
             try {
-                mTypes = ForceField::PerceiveTopology(*molecule).types;
+                std::optional<ForceField::Topology> topology;
+                if (topologySource)
+                    topology = topologySource(*molecule);
+                mTypes = topology ? topology->types : ForceField::PerceiveTopology(*molecule).types;
             } catch (const std::exception &) {
                 mTypes.clear();
             }

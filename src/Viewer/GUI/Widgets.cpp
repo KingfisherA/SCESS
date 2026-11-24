@@ -129,11 +129,11 @@ namespace SCESS::Viewer::Widgets {
             return std::nullopt;
         std::string path = outPath;
         std::free(outPath);
-        //Not every platform's dialog adds the extension of the filter
-        const std::string extension = std::string(".") + defaultExtension;
-        if (path.size() < extension.size() || path.compare(path.size() - extension.size(), extension.size(),
-                                                           extension) != 0)
-            path += extension;
+        //Not every platform's dialog adds the extension of the filter: add the default to a name without one
+        const size_t slash = path.find_last_of("/\\");
+        const size_t dot = path.find_last_of('.');
+        if (dot == std::string::npos || (slash != std::string::npos && dot < slash))
+            path += std::string(".") + defaultExtension;
         return path;
     }
 }

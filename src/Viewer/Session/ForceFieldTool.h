@@ -1,5 +1,6 @@
 #pragma once
 //
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -31,6 +32,13 @@ namespace SCESS::Viewer {
         };
 
         [[nodiscard]] Options &GetOptions() { return mOptions; }
+
+        //Where the bonds come from: when this gives a topology for the molecule (the molecule editor's bonds) it is
+        //used, otherwise the bonds are perceived from the distances
+        std::function<std::optional<ForceField::Topology>(const Molecule &)> topologySource;
+        //Atoms held where they are while relaxing (one flag per atom; empty for none)
+        void SetPinnedAtoms(std::vector<bool> pinned);
+        [[nodiscard]] const std::vector<bool> &PinnedAtoms() const { return mPinned; }
 
         //Starts relaxing the session's molecule. Its bonds and atom types are perceived when the tool first takes
         //the molecule and kept while it moves the atoms (so a dragged atom returns to its bonds); they are perceived
@@ -85,6 +93,10 @@ namespace SCESS::Viewer {
         std::optional<size_t> mDragAtom;
         Eigen::Vector3d mDragTarget = Eigen::Vector3d::Zero();
         bool mDragMoved = false;
+
+        std::vector<bool> mPinned;
+        //The pinned atoms, if they are of the molecule worked on
+        [[nodiscard]] std::vector<bool> Fixed() const;
 
         uint64_t mTypesVersion = ~0ull;
         std::vector<std::string> mTypes;

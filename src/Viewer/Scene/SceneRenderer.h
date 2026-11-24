@@ -8,6 +8,7 @@
 #include "Dahlia/Graphics/GraphicsTypes.h"
 #include "Dahlia/Utilities/Memory.h"
 #include "Quantum/Molecule.h"
+#include "Quantum/Structure/Structure.h"
 
 namespace DH {
     class Buffer;
@@ -56,9 +57,18 @@ namespace SCESS::Viewer {
         //given to the constructor.
         void Render(DH::CommandList &cmd, const DH::Camera3D &cam, const glm::mat4 &projectionMatrix);
 
-        void SetMolecule(std::shared_ptr<const Molecule> molecule);
+        /**
+         * The molecule drawn. With bonds (e.g. the molecule editor's, with their orders) those are drawn; without,
+         * the bonds given before are kept if the molecule has the same atoms (a new geometry of it, e.g. during a
+         * geometry optimisation), otherwise they are found from the distances.
+         */
+        void SetMolecule(std::shared_ptr<const Molecule> molecule,
+                         const std::vector<Chem::StructBond> *bonds = nullptr);
         [[nodiscard]] const Molecule *GetMolecule() const { return mMolecule.get(); }
-        [[nodiscard]] const std::vector<BondPair> &GetBonds() const { return mBonds; }
+        [[nodiscard]] const std::vector<Chem::StructBond> &GetBonds() const { return mBonds; }
+
+        //How strongly each atom is highlighted: 0 not, 1 under the mouse, 2 selected; and the bonds highlighted
+        void SetHighlights(std::vector<uint8_t> atoms, std::vector<std::pair<size_t, size_t> > bonds);
 
         //Copies the triangles of both lobes for drawing
         void SetIsosurface(const TriSurf &positive, const TriSurf &negative);
@@ -92,6 +102,9 @@ namespace SCESS::Viewer {
 
         void CreatePipelines();
         void UploadMolecule();
+        //A unit vector perpendicular to a bond, in the plane of a neighbouring atom (towards it), for drawing
+        //multiple bonds; the view direction is used when the bond has no neighbours
+        [[nodiscard]] glm::vec3 BondPlaneOffset(const Chem::StructBond &bond, const glm::vec3 &viewDirection) const;
 
         DH::RenderTargetLayout mTargetLayout;
         sRef<DH::GraphicsPipeline> mMoleculePipeline, mBondPipeline;
@@ -100,7 +113,12 @@ namespace SCESS::Viewer {
         sRef<DH::GPUMesh> mAtomMesh, mBondMesh;
 
         std::shared_ptr<const Molecule> mMolecule;
-        std::vector<BondPair> mBonds;
+        std::vector<Chem::StructBond> mBonds;
+        //Whether mBonds were given (rather than found from the distances)
+        bool mExplicitBonds = false;
+        std::vector<std::vector<size_t> > mNeighbours;
+        std::vector<uint8_t> mAtomHighlights;
+        std::vector<std::pair<size_t, size_t> > mBondHighlights;
         //Per atom instance data, see UploadMolecule()
         DynamicVertexBuffer mMoleculeBuffer;
         DynamicVertexBuffer mPositiveBuffer, mNegativeBuffer;

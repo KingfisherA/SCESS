@@ -20,9 +20,12 @@ add_library(ViewerSCESSObjects OBJECT
   ${SCESS_SRC_DIR}/Viewer/GUI/CalculationLayer.h
   ${SCESS_SRC_DIR}/Viewer/GUI/ImSpinner.h
   ${SCESS_SRC_DIR}/Viewer/GUI/Theme.cpp
+  ${SCESS_SRC_DIR}/Viewer/GUI/ViewportEditing.cpp
+  ${SCESS_SRC_DIR}/Viewer/GUI/ViewportEditing.h
   ${SCESS_SRC_DIR}/Viewer/GUI/Theme.h
   ${SCESS_SRC_DIR}/Viewer/GUI/Widgets.cpp
   ${SCESS_SRC_DIR}/Viewer/GUI/Widgets.h
+  ${SCESS_SRC_DIR}/Viewer/GUI/Panels/BuilderPanel.cpp
   ${SCESS_SRC_DIR}/Viewer/GUI/Panels/ConsolePanel.cpp
   ${SCESS_SRC_DIR}/Viewer/GUI/Panels/MoleculePanel.cpp
   ${SCESS_SRC_DIR}/Viewer/GUI/Panels/MonitorPanel.cpp
@@ -44,6 +47,8 @@ add_library(ViewerSCESSObjects OBJECT
   ${SCESS_SRC_DIR}/Viewer/Session/ForceFieldTool.h
   ${SCESS_SRC_DIR}/Viewer/Session/Methods.cpp
   ${SCESS_SRC_DIR}/Viewer/Session/Methods.h
+  ${SCESS_SRC_DIR}/Viewer/Session/MoleculeEditor.cpp
+  ${SCESS_SRC_DIR}/Viewer/Session/MoleculeEditor.h
   ${SCESS_SRC_DIR}/Viewer/Isosurfaces/IsosurfaceConstants.cpp
   ${SCESS_SRC_DIR}/Viewer/Isosurfaces/Isosurfaces.cpp
   ${SCESS_SRC_DIR}/Viewer/Isosurfaces/Isosurfaces.h

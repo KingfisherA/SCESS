@@ -8,7 +8,9 @@ namespace SCESS::Viewer {
     using namespace DH;
 
     CalculationLayer::CalculationLayer(const RenderTargetLayout &targetLayout) : Layer("Calculation Layer"),
-        mRenderer(targetLayout), mContext{mSession, mRenderer, mSurface, mForceField} {
+        mRenderer(targetLayout), mContext{mSession, mRenderer, mSurface, mForceField, mEditor} {
+        //The force field relaxes the bonds drawn in the editor rather than perceiving them
+        mForceField.topologySource = [this](const Molecule &molecule) { return mEditor.TopologyFor(molecule); };
     }
 
     CalculationLayer::~CalculationLayer() = default;
@@ -48,6 +50,7 @@ namespace SCESS::Viewer {
         const ImGuiID leftBottom = ImGui::DockBuilderSplitNode(left, ImGuiDir_Down, 0.58f, nullptr, &left);
         const ImGuiID rightBottom = ImGui::DockBuilderSplitNode(right, ImGuiDir_Down, 0.42f, nullptr, &right);
 
+        ImGui::DockBuilderDockWindow(PanelName::BUILDER, left);
         ImGui::DockBuilderDockWindow(PanelName::MOLECULE, left);
         ImGui::DockBuilderDockWindow(PanelName::SETUP, leftBottom);
         ImGui::DockBuilderDockWindow(PanelName::VIEWPORT, centre);
@@ -59,7 +62,7 @@ namespace SCESS::Viewer {
         ImGui::DockBuilderFinish(dockspace);
 
         mContext.showMolecule = mContext.showSetup = mContext.showResults = mContext.showOrbitals =
-                                mContext.showMonitor = mContext.showConsole = true;
+                                mContext.showMonitor = mContext.showConsole = mContext.showBuilder = true;
     }
 
     void CalculationLayer::OnImGuiRender() {
@@ -78,9 +81,12 @@ namespace SCESS::Viewer {
         //The force field moves the atoms a little every frame while it relaxes them or one is dragged
         if (std::shared_ptr<const Molecule> geometry = mForceField.Update(mSession))
             mContext.UpdateGeometry(std::move(geometry));
+        //The editor takes in the molecule changes made above (and by the panels last frame)
+        mEditor.Sync(mContext);
         mSurface.Update(mRenderer);
 
         mMoleculePanel.Draw(mContext);
+        mBuilderPanel.Draw(mContext);
         mSetupPanel.Draw(mContext);
         mResultsPanel.Draw(mContext);
         mOrbitalsPanel.Draw(mContext);

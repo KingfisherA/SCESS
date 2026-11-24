@@ -7,17 +7,20 @@
 #include <string>
 #include <vector>
 //
+#include "Quantum/Structure/Structure.h"
 #include "Viewer/Session/CalculationSession.h"
 
 namespace SCESS::Viewer {
     class SceneRenderer;
     class OrbitalSurface;
     class ForceFieldTool;
+    class MoleculeEditor;
     //
     //
     //Window names; also used to build the default dock layout
     namespace PanelName {
         inline constexpr const char *MOLECULE = "Molecule";
+        inline constexpr const char *BUILDER = "Builder";
         inline constexpr const char *SETUP = "Calculation";
         inline constexpr const char *RESULTS = "Results";
         inline constexpr const char *ORBITALS = "Orbitals";
@@ -36,7 +39,7 @@ namespace SCESS::Viewer {
         Molecule (*make)();
     };
     std::span<const ExampleMolecule> ExampleMolecules();
-    //The XYZ files in Assets/Molecules
+    //The molecule files (of any format SCESS reads) in Assets/Molecules
     std::vector<std::string> AssetMoleculeFiles();
     //
     //What the panels share: the session, the scene and the selection, plus the actions which need the
@@ -46,6 +49,7 @@ namespace SCESS::Viewer {
         SceneRenderer &renderer;
         OrbitalSurface &surface;
         ForceFieldTool &forceField;
+        MoleculeEditor &editor;
 
         //The record shown in the results details and the orbitals panel
         std::optional<uint32_t> selectedRecord;
@@ -55,7 +59,7 @@ namespace SCESS::Viewer {
         int energyUnit = 1;
 
         bool showMolecule = true, showSetup = true, showResults = true, showOrbitals = true, showMonitor = true,
-                showConsole = true;
+                showConsole = true, showBuilder = true;
 
         //Points the camera at the molecule
         std::function<void()> frameMolecule;
@@ -64,17 +68,37 @@ namespace SCESS::Viewer {
             return selectedRecord ? session.FindRecord(*selectedRecord) : nullptr;
         }
 
-        //Replaces the molecule shown and calculated on (no-op while a calculation runs)
-        void SetMolecule(std::shared_ptr<const Molecule> molecule, const std::string &name);
-        //Moves the atoms of the molecule shown and calculated on, without moving the camera
-        void UpdateGeometry(std::shared_ptr<const Molecule> molecule);
+        //Replaces the molecule shown and calculated on (no-op while a calculation runs), with its bonds if known
+        void SetMolecule(std::shared_ptr<const Molecule> molecule, const std::string &name,
+                         const std::vector<Chem::StructBond> *bonds = nullptr);
+        //Changes the molecule shown and calculated on (e.g. moves its atoms, or an edit), keeping its name and the
+        //camera
+        void UpdateGeometry(std::shared_ptr<const Molecule> molecule,
+                            const std::vector<Chem::StructBond> *bonds = nullptr);
         //Goes back to the geometry before the force field moved the atoms
         void RevertForceField();
-        //Asks for an XYZ file and loads it; returns false (and sets error) if it could not be loaded
-        bool OpenXYZ(std::string &error);
-        bool LoadXYZ(const std::string &path, std::string &error);
-        //Recently opened XYZ files, most recent first
+        //An empty molecule to build in the editor
+        void NewMolecule();
+
+        // -- Molecule files (every format of Quantum/IO) --
+        //Asks for a molecule file and loads it; returns false (and sets error) if it could not be loaded
+        bool OpenFile(std::string &error);
+        bool LoadFile(const std::string &path, std::string &error);
+        //Saves the molecule to the file it was opened from or last saved to (asking for one if none)
+        bool Save(std::string &error);
+        //Asks for a file to save the molecule to, in the format of its extension
+        bool SaveAs(std::string &error);
+        bool SaveFile(const std::string &path, std::string &error);
+        //Recently opened molecule files, most recent first
         std::vector<std::string> recentFiles;
+        //The file the molecule was opened from or saved to, if any, and the format it was written in
+        std::string currentFile;
+        //Every molecule of the file opened (an SD file's records, an XYZ trajectory's frames), and the one shown
+        std::vector<Chem::Structure> fileRecords;
+        size_t fileRecord = 0;
+        void ShowRecord(size_t record);
+        //For the inputs of other programs written by Save
+        std::string writeMethod = "HF";
     };
     //
     //
@@ -86,6 +110,24 @@ namespace SCESS::Viewer {
         void DrawForceField(ViewerContext &ctx);
         bool mGeometryInAngstrom = true;
         std::string mError;
+    };
+    //
+    //The molecule editor's tools: the element, bond order and fragment drawn, hydrogens, clean-up with UFF,
+    //the selection and the undo history
+    class BuilderPanel {
+    public:
+        void Draw(ViewerContext &ctx);
+
+    private:
+        void DrawTools(ViewerContext &ctx);
+        void DrawElements(ViewerContext &ctx);
+        void DrawFragments(ViewerContext &ctx);
+        void DrawSelection(ViewerContext &ctx);
+        void DrawCleanUp(ViewerContext &ctx);
+        //The value being typed into the selection's measurement, and which measurement it is of
+        double mMeasureValue = 0.0;
+        std::vector<size_t> mMeasureAtoms;
+        bool mMeasureEditing = false;
     };
     //
     class SetupPanel {

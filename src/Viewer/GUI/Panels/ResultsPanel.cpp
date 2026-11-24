@@ -5,7 +5,9 @@
 #include <sstream>
 #include <ImGui/imgui.h>
 //
+#include "Quantum/IO/MoleculeIO.h"
 #include "Viewer/GUI/Theme.h"
+#include "Viewer/Session/MoleculeEditor.h"
 #include "Viewer/GUI/Widgets.h"
 
 namespace SCESS::Viewer {
@@ -450,6 +452,35 @@ namespace SCESS::Viewer {
             Widgets::CopyToClipboard(xyz.str());
         }
         Widgets::ItemTooltip("Copy the optimised geometry in XYZ format (angstrom)");
+        if (record.geometry) {
+            ImGui::SameLine();
+            if (ImGui::Button("Save geometry...")) {
+                const std::string filters = IO::DialogFilterList(true, false);
+                if (const auto path = Widgets::SaveFileDialog(filters.c_str(), "xyz")) {
+                    //The bonds drawn in the editor if it has these atoms, otherwise perceived
+                    Chem::Structure s = ctx.editor.GetStructure();
+                    bool same = s.NoAtoms() == record.geometry->GetNoAtoms();
+                    for (size_t i = 0; same && i < s.NoAtoms(); i++)
+                        same = s.Atom(i).Z == record.geometry->GetAtom(i).GetCharge();
+                    if (same)
+                        s.SetPositions(*record.geometry);
+                    else
+                        s = Chem::Structure::FromMolecule(*record.geometry);
+                    s.SetTitle(record.moleculeName + " " + record.Name() + " / " + record.basis);
+                    s.SetNetCharge(record.geometry->GetNetCharge());
+                    try {
+                        IO::Write(std::filesystem::path(*path), s, nullptr,
+                                  {GetInfo(record.method).name, record.basis});
+                        mExportFailed = false;
+                        mExportMessage = "Saved " + *path;
+                    } catch (const std::exception &e) {
+                        mExportFailed = true;
+                        mExportMessage = e.what();
+                    }
+                }
+            }
+            Widgets::ItemTooltip("Save the optimised geometry in any molecule file format (from the extension)");
+        }
         if (opt.initialGeometry && opt.initialGeometry != ctx.session.GetMoleculePtr()) {
             ImGui::SameLine();
             ImGui::BeginDisabled(ctx.session.IsRunning());

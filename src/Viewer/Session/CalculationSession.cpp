@@ -258,6 +258,10 @@ namespace SCESS::Viewer {
             problems.emplace_back("Load a molecule to run a calculation.");
             return problems;
         }
+        if (mMolecule->GetNoAtoms() == 0) {
+            problems.emplace_back("Add atoms to the molecule (Builder panel) to run a calculation.");
+            return problems;
+        }
 
         const MethodInfo &method = GetInfo(mSettings.method);
         const Reference reference = EffectiveReference(mSettings.reference, mSettings.method);

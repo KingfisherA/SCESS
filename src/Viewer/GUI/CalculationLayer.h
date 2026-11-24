@@ -10,6 +10,7 @@
 #include "Viewer/Scene/SceneRenderer.h"
 #include "Viewer/Session/CalculationSession.h"
 #include "Viewer/Session/ForceFieldTool.h"
+#include "Viewer/Session/MoleculeEditor.h"
 
 namespace DH {
     class Camera3D;
@@ -39,6 +40,7 @@ namespace SCESS::Viewer {
         [[nodiscard]] ViewerContext &Context() { return mContext; }
         [[nodiscard]] CalculationSession &Session() { return mSession; }
         [[nodiscard]] SceneRenderer &Renderer() { return mRenderer; }
+        [[nodiscard]] MoleculeEditor &Editor() { return mEditor; }
         [[nodiscard]] ConsolePanel &Console() { return mConsolePanel; }
 
         //Docks the panels in the default layout at the start of the next frame
@@ -51,9 +53,11 @@ namespace SCESS::Viewer {
         SceneRenderer mRenderer;
         OrbitalSurface mSurface;
         ForceFieldTool mForceField;
+        MoleculeEditor mEditor;
         ViewerContext mContext;
 
         MoleculePanel mMoleculePanel;
+        BuilderPanel mBuilderPanel;
         SetupPanel mSetupPanel;
         ResultsPanel mResultsPanel;
         OrbitalsPanel mOrbitalsPanel;
