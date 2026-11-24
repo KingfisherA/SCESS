@@ -1,6 +1,9 @@
 #include "Methods.h"
 //
 #include <array>
+//
+#include "Quantum/CC/Generic/GenericCC.h"
+#include "Quantum/MCSCF/MCSCF.h"
 
 namespace SCESS::Viewer {
     namespace {
@@ -41,9 +44,39 @@ namespace SCESS::Viewer {
                 "CCSD with the perturbative triples correction."
             },
             MethodInfo{
+                Method::CCSDT, "CCSDT", "Coupled cluster",
+                "Closed-shell coupled cluster singles, doubles and triples (the full o^3 v^3 T3) with DIIS."
+            },
+            MethodInfo{
+                Method::CCSDT_Q, "CCSDT(Q)", "Coupled cluster",
+                "CCSDT with the perturbative quadruples correction; the [Q] part is shown as well."
+            },
+            MethodInfo{
+                Method::CCSDTQ, "CCSDTQ", "Coupled cluster",
+                "Closed-shell coupled cluster singles, doubles, triples and quadruples. T4 has o^4 v^4 elements, "
+                "so only small molecules are possible."
+            },
+            MethodInfo{
+                Method::CC_N, "CC(n), any excitation level", "Coupled cluster",
+                "Coupled cluster to any excitation level n from equations generated at run time, in spin orbitals, "
+                "with an optional perturbative (n+1) correction. The amplitudes are stored dense, so high levels "
+                "are only possible for small molecules."
+            },
+            MethodInfo{
                 Method::FCI, "Full CI", "Configuration interaction",
                 "Full configuration interaction (Davidson diagonalisation). The cost grows factorially with the "
                 "number of orbitals."
+            },
+            MethodInfo{
+                Method::CASCI, "CASCI", "Multireference (CAS)",
+                "Full CI in an active space of the RHF orbitals (UHF natural orbitals for open shells), with the "
+                "other orbitals doubly occupied or empty. Any charge and multiplicity."
+            },
+            MethodInfo{
+                Method::CASSCF, "CASSCF", "Multireference (CAS)",
+                "CASCI with the orbitals optimised as well (state-specific; the CI solved for every orbital step, "
+                "L-BFGS on the exact orbital gradient). Saddle points are followed down to a minimum. Any charge "
+                "and multiplicity."
             },
             MethodInfo{
                 Method::FCIQMC, "FCIQMC", "Quantum Monte Carlo",
@@ -84,6 +117,15 @@ namespace SCESS::Viewer {
                 "DC-CCSD with the perturbative triples correction."
             },
         };
+
+        //GetInfo indexes METHODS by the enum value
+        constexpr bool MethodsInEnumOrder() {
+            for (size_t i = 0; i < METHODS.size(); i++)
+                if ((size_t) METHODS[i].id != i)
+                    return false;
+            return true;
+        }
+        static_assert(MethodsInEnumOrder(), "METHODS must list the methods in the order of the Method enum");
     }
 
     std::span<const ReferenceInfo> References() {
@@ -102,7 +144,13 @@ namespace SCESS::Viewer {
         return METHODS[(size_t) method];
     }
 
-    std::string CalculationName(Reference reference, Method method) {
+    std::string CalculationName(Reference reference, Method method, int ccLevel, bool ccPerturbative,
+                                int casElectrons, int casOrbitals, int casRoot) {
+        if (IsMCSCF(method))
+            return MCSCF::MethodName(method == Method::CASSCF, casElectrons, casOrbitals) +
+                   (casRoot > 0 ? " root " + std::to_string(casRoot) : "");
+        if (method == Method::CC_N)
+            return CC::Generic::MethodName(ccLevel, ccPerturbative);
         if (method == Method::None)
             return GetInfo(reference).shortName;
         if (method == Method::MP2_F12_Fixed)
@@ -110,6 +158,10 @@ namespace SCESS::Viewer {
         if (method == Method::MP2_F12_Opt)
             return "MP2-F12 (opt.)";
         return GetInfo(method).name;
+    }
+
+    bool IsMCSCF(Method method) {
+        return method == Method::CASCI || method == Method::CASSCF;
     }
 
     bool IsDiracCoulomb(Method method) {

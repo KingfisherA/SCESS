@@ -108,6 +108,13 @@ namespace SCESS::Viewer {
         //F12 methods only
         std::string cabs;
         std::optional<uint64_t> seed;
+        //CC(n) only
+        int ccLevel = 0;
+        bool ccPerturbative = false;
+        //CASCI / CASSCF only
+        int casElectrons = 0, casOrbitals = 0, casRoot = 0;
+        //Net charge and multiplicity (0 = the lowest) the calculation was run with
+        int charge = 0, multiplicity = 0;
 
         RecordStatus status = RecordStatus::Succeeded;
         //Why the calculation failed, or any other note
@@ -129,7 +136,13 @@ namespace SCESS::Viewer {
         std::optional<OptimisationSummary> optimisation;
 
         [[nodiscard]] std::string Name() const {
-            return CalculationName(reference, method) + (optimisation ? " opt" : "");
+            std::string name = CalculationName(reference, method, ccLevel, ccPerturbative, casElectrons, casOrbitals,
+                                               casRoot);
+            if (charge != 0)
+                name += " q=" + std::string(charge > 0 ? "+" : "") + std::to_string(charge);
+            if (multiplicity > 0)
+                name += " M=" + std::to_string(multiplicity);
+            return name + (optimisation ? " opt" : "");
         }
 
         [[nodiscard]] std::optional<double> CorrelationEnergy() const {

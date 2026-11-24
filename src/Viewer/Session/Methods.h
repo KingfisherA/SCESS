@@ -24,7 +24,15 @@ namespace SCESS::Viewer {
         MP2,
         CCSD,
         CCSD_T,
+        CCSDT,
+        CCSDT_Q,
+        CCSDTQ,
+        //Coupled cluster to any excitation level (CalculationSettings::ccLevel)
+        CC_N,
         FCI,
+        //Complete active space methods (CalculationSettings::cas*); METHODS in Methods.cpp follows this order
+        CASCI,
+        CASSCF,
         FCIQMC,
         CCQMC,
         MP2_F12_Fixed,
@@ -62,8 +70,12 @@ namespace SCESS::Viewer {
     const ReferenceInfo &GetInfo(Reference reference);
     const MethodInfo &GetInfo(Method method);
     //
-    //Display name of a calculation, e.g. "RHF", "CCSD(T)" or "CCSD-F12b"
-    std::string CalculationName(Reference reference, Method method);
+    //Display name of a calculation, e.g. "RHF", "CCSD(T)" or "CCSD-F12b". ccLevel and ccPerturbative name CC_N,
+    //e.g. "CCSDTQP" or "CC(7)(8)", and the active space and root the CAS methods, e.g. "CASSCF(6,6) root 1".
+    std::string CalculationName(Reference reference, Method method, int ccLevel = 4, bool ccPerturbative = false,
+                                int casElectrons = 0, int casOrbitals = 0, int casRoot = 0);
+    //CASCI or CASSCF
+    bool IsMCSCF(Method method);
     //
     //The reference a correlated method is built on: DHF for the Dirac-Coulomb methods, RHF for the others
     Reference RequiredReference(Method method);

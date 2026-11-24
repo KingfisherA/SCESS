@@ -6,6 +6,7 @@
 #include <ImGui/imgui.h>
 //
 #include "Quantum/Basis/BasisSet.h"
+#include "Quantum/MCSCF/MCSCF.h"
 #include "Viewer/GUI/ImSpinner.h"
 #include "Viewer/GUI/Theme.h"
 #include "Viewer/GUI/Widgets.h"
@@ -136,6 +137,37 @@ namespace SCESS::Viewer {
                 }
                 ImGui::EndCombo();
             }
+            if (settings.method == Method::CC_N) {
+                Widgets::PropertyRow("Excitation level", "The highest excitation n of the cluster operator: 2 is "
+                                     "CCSD, 3 CCSDT, 4 CCSDTQ, 5 CCSDTQP...");
+                ImGui::InputInt("##ccLevel", &settings.ccLevel, 1, 1);
+                settings.ccLevel = std::clamp(settings.ccLevel, 1, 16);
+                Widgets::PropertyRow("(n+1) correction", "Add the perturbative CC(n)(n+1) correction: (T) for n = 2, "
+                                     "(Q) for n = 3");
+                ImGui::Checkbox("##ccPT", &settings.ccPerturbative);
+            }
+            if (IsMCSCF(settings.method)) {
+                Widgets::PropertyRow("Active electrons", "Electrons in the active space; the others doubly occupy "
+                                     "the inactive orbitals");
+                ImGui::InputInt("##casElectrons", &settings.casElectrons, 1, 2);
+                settings.casElectrons = std::clamp(settings.casElectrons, 0, 128);
+                Widgets::PropertyRow("Active orbitals", "Orbitals in the active space (at most 64)");
+                ImGui::InputInt("##casOrbitals", &settings.casOrbitals, 1, 2);
+                settings.casOrbitals = std::clamp(settings.casOrbitals, 0, MCSCF::MAX_ACTIVE_ORBITALS);
+                Widgets::PropertyRow("Root", "The state of the multiplicity to calculate: 0 is the lowest, 1 the "
+                                     "next...");
+                ImGui::InputInt("##casRoot", &settings.casRoot, 1, 1);
+                settings.casRoot = std::clamp(settings.casRoot, 0, 100);
+                Widgets::PropertyRow("Choose orbitals", "Empty for the orbitals after the inactive ones, or the "
+                                     "1-based numbers of the active orbitals among the starting orbitals (RHF "
+                                     "orbitals in energy order; for open shells UHF natural orbitals, the doubly, "
+                                     "singly and empty ones each in energy order), e.g. 5,6,7,8");
+                char active[256];
+                std::snprintf(active, sizeof(active), "%s", settings.casActiveOrbitals.c_str());
+                ImGui::SetNextItemWidth(-FLT_MIN);
+                if (ImGui::InputTextWithHint("##casActive", "automatic", active, sizeof(active)))
+                    settings.casActiveOrbitals = active;
+            }
 
             // -- Reference --
             Widgets::PropertyRow("Reference", "The self-consistent field reference");
@@ -152,6 +184,22 @@ namespace SCESS::Viewer {
                     Widgets::ItemTooltip(compatible ? r.description : reason.c_str());
                 }
                 ImGui::EndCombo();
+            }
+
+            // -- Charge and multiplicity --
+            Widgets::PropertyRow("Charge", "Net charge of the molecule (positive for a cation)");
+            ImGui::InputInt("##charge", &settings.charge, 1, 1);
+            if (const Molecule *molecule = ctx.session.GetMolecule()) {
+                const int nuclear = (int) molecule->GetNoElectrons() + molecule->GetNetCharge();
+                settings.charge = std::clamp(settings.charge, -20, nuclear);
+            }
+            Widgets::PropertyRow("Multiplicity", "Spin multiplicity 2S + 1 (UHF and the CAS methods); 0 for the "
+                                 "lowest, 1 for an even number of electrons and 2 for an odd number");
+            ImGui::InputInt("##multiplicity", &settings.multiplicity, 1, 1);
+            settings.multiplicity = std::clamp(settings.multiplicity, 0, 21);
+            if (settings.multiplicity == 0) {
+                ImGui::SameLine();
+                ImGui::TextDisabled("(%d)", ctx.session.Multiplicity());
             }
 
             // -- Basis sets --
@@ -241,6 +289,22 @@ namespace SCESS::Viewer {
                     ImGui::Checkbox("##reuse", &settings.reuseSCF);
                 }
 
+                if (settings.method == Method::CASSCF) {
+                    Widgets::PropertyRow("MCSCF convergence", "Energy change between macro-iterations at "
+                                         "convergence, in hartrees (the orbital gradient to 0.1 of its square "
+                                         "root)");
+                    ImGui::InputDouble("##mcscfConv", &settings.mcscfConvergence, 0.0, 0.0, "%.0e");
+                    settings.mcscfConvergence = std::clamp(settings.mcscfConvergence, 1e-12, 1e-4);
+                    Widgets::PropertyRow("MCSCF max. iterations");
+                    ImGui::InputInt("##mcscfIter", &settings.mcscfMaxIterations, 10, 50);
+                    settings.mcscfMaxIterations = std::clamp(settings.mcscfMaxIterations, 1, 10000);
+                    Widgets::PropertyRow("Stability check", "At convergence, look for a negative curvature of the "
+                                         "orbital Hessian and follow it down from a saddle point (e.g. one kept by "
+                                         "the symmetry of the starting orbitals) to a minimum, which may break the "
+                                         "symmetry");
+                    ImGui::Checkbox("##mcscfStability", &settings.mcscfStabilityCheck);
+                }
+
                 if (method.isStochastic) {
                     Widgets::PropertyRow("Fixed seed", "Seed the random numbers so the result can be reproduced (on "
                                          "any number of threads)");
@@ -292,7 +356,9 @@ namespace SCESS::Viewer {
         const std::vector<std::string> problems = session.Problems();
         if (const Molecule *molecule = session.GetMolecule()) {
             const Reference reference = EffectiveReference(settings.reference, settings.method);
-            const std::string name = CalculationName(reference, settings.method);
+            const std::string name = CalculationName(reference, settings.method, settings.ccLevel,
+                                                     settings.ccPerturbative, settings.casElectrons,
+                                                     settings.casOrbitals, settings.casRoot);
             ImGui::Text("%s%s / %s on %s", settings.optimiseGeometry ? "Optimise " : "", name.c_str(),
                         settings.basis.c_str(), session.GetMoleculeName().c_str());
             if (settings.optimiseGeometry && !method.isStochastic)
@@ -302,7 +368,8 @@ namespace SCESS::Viewer {
                 ImGui::TextDisabled("CABS: %s", settings.cabs.empty() ? "none" : settings.cabs.c_str());
             const CalculationSession::BasisSize &size = session.GetBasisSize(settings.basis);
             if (size.error.empty())
-                ImGui::TextDisabled("%zu basis functions, %zu electrons", size.functions, molecule->GetNoElectrons());
+                ImGui::TextDisabled("%zu basis functions, %ld electrons, multiplicity %d", size.functions,
+                                    session.Electrons(), session.Multiplicity());
             if (session.WillReuseSCF())
                 ImGui::TextColored(Theme::Colour::Success, "Reusing the RHF solution of the last calculation");
         }

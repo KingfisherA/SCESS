@@ -8,6 +8,7 @@
 #include <numeric>
 //
 #include "Quantum/CC/CC.h"
+#include "Quantum/CC/Generic/GenericCC.h"
 #include "Quantum/CI/CI.h"
 #include "Quantum/DFT/DFT.h"
 #include "Quantum/ForceField/Minimiser.h"
@@ -16,6 +17,7 @@
 #include "Quantum/CC/DiracCC.h"
 #include "Quantum/HF/DHF.h"
 #include "Quantum/HF/SpinorGrid.h"
+#include "Quantum/MCSCF/MCSCF.h"
 #include "Quantum/Optimise/Gradients.h"
 #include "Quantum/QMC/QMC.h"
 #include "Utilities/Progress.h"
@@ -84,6 +86,22 @@ namespace SCESS::Viewer {
             return spin;
         }
 
+        //The CASCI / CASSCF options of the settings; throws std::invalid_argument for a malformed orbital list
+        MCSCF::CASOptions MakeCASOptions(const CalculationSettings &settings) {
+            MCSCF::CASOptions options;
+            options.nActiveElectrons = settings.casElectrons;
+            options.nActiveOrbitals = settings.casOrbitals;
+            options.root = settings.casRoot;
+            options.activeOrbitals = MCSCF::ParseOrbitalList(settings.casActiveOrbitals);
+            options.energyTolerance = settings.mcscfConvergence;
+            options.gradientTolerance = 0.1 * std::sqrt(settings.mcscfConvergence);
+            options.maxMacroIterations = settings.mcscfMaxIterations;
+            options.stabilityCheck = settings.mcscfStabilityCheck;
+            options.scfConvergence = settings.scfConvergence;
+            options.scfMaxIterations = (size_t) settings.scfMaxIterations;
+            return options;
+        }
+
         //log of the binomial coefficient
         double LogChoose(double n, double k) {
             return std::lgamma(n + 1.0) - std::lgamma(k + 1.0) - std::lgamma(n - k + 1.0);
@@ -150,7 +168,8 @@ namespace SCESS::Viewer {
         mEndTime = std::chrono::steady_clock::now();
 
         if (mRHFCache)
-            mRHFCacheKey = RHFCacheKey{mRHFCache->moleculeVersion, mRHFCache->basis, mRHFCache->convergence};
+            mRHFCacheKey = RHFCacheKey{mRHFCache->moleculeVersion, mRHFCache->basis, mRHFCache->convergence,
+                                       mRHFCache->charge};
         else
             mRHFCacheKey.reset();
 
@@ -256,10 +275,35 @@ namespace SCESS::Viewer {
                 problems.push_back(mSettings.cabs + " cannot be used as the CABS: " + size.error);
         }
 
-        //UHF and the Kramers-unrestricted DHF occupy each orbital (spinor) separately
-        if (reference != Reference::UHF && reference != Reference::DHF && mMolecule->GetNoElectrons() % 2 != 0)
+        const long electrons = Electrons();
+        const int multiplicity = Multiplicity();
+        const int lowest = electrons % 2 ? 2 : 1;
+        if (electrons <= 0)
+            problems.emplace_back("The charge leaves the molecule without electrons.");
+        else if (multiplicity > electrons + 1 || (electrons + multiplicity - 1) % 2 != 0)
+            problems.push_back("A multiplicity of " + std::to_string(multiplicity) + " is impossible with " +
+                               std::to_string(electrons) + " electrons.");
+        else if (multiplicity != lowest && !IsMCSCF(mSettings.method) &&
+                 !(mSettings.method == Method::None && reference == Reference::UHF))
+            problems.emplace_back("A multiplicity other than the lowest needs UHF (with no correlation method) or "
+                                  "CASCI / CASSCF.");
+
+        //UHF and the Kramers-unrestricted DHF occupy each orbital (spinor) separately, and the CAS methods start
+        //from UHF natural orbitals for open shells
+        if (reference != Reference::UHF && reference != Reference::DHF && !IsMCSCF(mSettings.method) &&
+            electrons % 2 != 0)
             problems.push_back(std::string(GetInfo(reference).shortName) + " needs an even number of electrons (" +
-                               std::to_string(mMolecule->GetNoElectrons()) + " here); use UHF instead.");
+                               std::to_string(electrons) + " here); use UHF instead.");
+
+        if (IsMCSCF(mSettings.method) && electrons > 0)
+            if (const BasisSize &size = GetBasisSize(mSettings.basis); size.error.empty())
+                try {
+                    const size_t nAlpha = (size_t) (electrons + multiplicity - 1) / 2;
+                    MCSCF::SelectActiveSpace(nAlpha, (size_t) electrons - nAlpha, (Eigen::Index) size.functions,
+                                             MakeCASOptions(mSettings));
+                } catch (const std::invalid_argument &e) {
+                    problems.emplace_back(e.what());
+                }
 
         if (reference == Reference::DHF)
             if (const BasisSize &size = GetBasisSize(mSettings.basis); size.error.empty()) {
@@ -292,7 +336,9 @@ namespace SCESS::Viewer {
         if (mSettings.optimiseGeometry && !GetInfo(mSettings.method).isStochastic &&
             !HasAnalyticGradient(reference, mSettings.method)) {
             std::ostringstream ss;
-            ss << CalculationName(reference, mSettings.method) << " has no analytic gradient, so each geometry of "
+            ss << CalculationName(reference, mSettings.method, mSettings.ccLevel, mSettings.ccPerturbative,
+                                  mSettings.casElectrons, mSettings.casOrbitals, mSettings.casRoot)
+                    << " has no analytic gradient, so each geometry of "
                     "the optimisation takes " << 6 * mMolecule->GetNoAtoms() + 1 << " energy calculations (central "
                     "finite differences).";
             warnings.push_back(ss.str());
@@ -307,6 +353,48 @@ namespace SCESS::Viewer {
                     warnings.push_back(ss.str());
                 }
             }
+        if (mSettings.method == Method::CC_N)
+            if (const BasisSize &size = GetBasisSize(mSettings.basis); size.error.empty()) {
+                const Eigen::Index nOcc = Electrons();
+                const Eigen::Index nVirt = 2 * (Eigen::Index) size.functions - nOcc;
+                const double gib = CC::Generic::EstimateMemoryGiB(
+                    nOcc, nVirt, (int) std::min<Eigen::Index>(mSettings.ccLevel, std::min(nOcc, nVirt)),
+                    mSettings.ccPerturbative);
+                if (gib > 2.0) {
+                    std::ostringstream ss;
+                    ss << std::fixed << std::setprecision(1) << "The dense CC(n) amplitudes need about " << gib
+                            << " GiB of memory (more than 16 GiB is refused).";
+                    warnings.push_back(ss.str());
+                }
+            }
+        if (IsMCSCF(mSettings.method)) {
+            const long electrons = Electrons();
+            const int multiplicity = Multiplicity();
+            if (electrons > 0 && mSettings.casElectrons >= 0 && (electrons - mSettings.casElectrons) % 2 == 0) {
+                const long nInactive = (electrons - mSettings.casElectrons) / 2;
+                const long nAlpha = (electrons + multiplicity - 1) / 2 - nInactive;
+                const long nBeta = electrons - (electrons + multiplicity - 1) / 2 - nInactive;
+                if (nAlpha >= 0 && nBeta >= 0 && nAlpha <= mSettings.casOrbitals && nBeta <= mSettings.casOrbitals) {
+                    const double logDeterminants = LogChoose(mSettings.casOrbitals, (double) nAlpha) +
+                                                   LogChoose(mSettings.casOrbitals, (double) nBeta);
+                    if (logDeterminants > std::log(1e6)) {
+                        std::ostringstream ss;
+                        ss << "The active space has about " << std::setprecision(2) << std::exp(logDeterminants)
+                                << " determinants; this may take a long time.";
+                        warnings.push_back(ss.str());
+                    }
+                }
+            }
+            if (multiplicity != 1)
+                warnings.emplace_back("Open shell: the starting orbitals are the natural orbitals of UHF, so the "
+                                      "RHF solution is not reused.");
+            if (mSettings.method == Method::CASSCF && mSettings.casRoot > 0)
+                warnings.emplace_back("State-specific CASSCF of an excited state can flip between roots; the "
+                                      "target is followed by its overlap with the previous iteration.");
+            if (mSettings.optimiseGeometry && !mSettings.casActiveOrbitals.empty())
+                warnings.emplace_back("The active orbitals are chosen by number at every geometry of the "
+                                      "optimisation, which can switch orbitals as the geometry changes.");
+        }
         if (mSettings.method != Method::FCI)
             return warnings;
         const BasisSize &size = GetBasisSize(mSettings.basis);
@@ -314,7 +402,7 @@ namespace SCESS::Viewer {
             return warnings;
         //Number of determinants of the full CI space with equal alpha and beta electrons
         const double nOrbitals = (double) size.functions;
-        const double nAlpha = (double) (mMolecule->GetNoElectrons() / 2);
+        const double nAlpha = (double) (Electrons() / 2);
         const double logDeterminants = 2.0 * LogChoose(nOrbitals, nAlpha);
         if (logDeterminants > std::log(5e6)) {
             std::ostringstream ss;
@@ -329,7 +417,19 @@ namespace SCESS::Viewer {
         return mSettings.reuseSCF && !mSettings.optimiseGeometry && mSettings.method != Method::None &&
                !GetInfo(mSettings.method).isF12 && !IsDiracCoulomb(mSettings.method) &&
                mRHFCacheKey && mRHFCacheKey->moleculeVersion == mMoleculeVersion &&
-               mRHFCacheKey->basis == mSettings.basis && mRHFCacheKey->convergence == mSettings.scfConvergence;
+               mRHFCacheKey->basis == mSettings.basis && mRHFCacheKey->convergence == mSettings.scfConvergence &&
+               mRHFCacheKey->charge == mSettings.charge && !(IsMCSCF(mSettings.method) && Multiplicity() != 1);
+    }
+
+    long CalculationSession::Electrons() const {
+        if (!mMolecule)
+            return 0;
+        //The molecule may carry a charge already (e.g. the geometry of an optimisation of an ion)
+        return (long) mMolecule->GetNoElectrons() + mMolecule->GetNetCharge() - mSettings.charge;
+    }
+
+    int CalculationSession::Multiplicity() const {
+        return mSettings.multiplicity > 0 ? mSettings.multiplicity : (Electrons() % 2 ? 2 : 1);
     }
 
     double CalculationSession::ElapsedSeconds() const {
@@ -360,6 +460,27 @@ namespace SCESS::Viewer {
             record.cabs = settings.cabs;
         if (method.isStochastic && settings.fixedSeed)
             record.seed = settings.seed;
+        if (settings.method == Method::CC_N) {
+            record.ccLevel = settings.ccLevel;
+            record.ccPerturbative = settings.ccPerturbative;
+        }
+        if (IsMCSCF(settings.method)) {
+            record.casElectrons = settings.casElectrons;
+            record.casOrbitals = settings.casOrbitals;
+            record.casRoot = settings.casRoot;
+        }
+        record.charge = settings.charge;
+        record.multiplicity = settings.multiplicity;
+
+        //The calculation runs on a copy of the molecule with the charge and multiplicity of the settings
+        std::shared_ptr<const Molecule> molecule = mMolecule;
+        if (mMolecule->GetNetCharge() != settings.charge ||
+            (mMolecule->HasMultiplicity() ? mMolecule->GetMultiplicity() : 0) != settings.multiplicity) {
+            auto charged = std::make_shared<Molecule>(*mMolecule);
+            charged->SetNetCharge(settings.charge);
+            charged->SetMultiplicity(settings.multiplicity);
+            molecule = std::move(charged);
+        }
         if (settings.optimiseGeometry) {
             record.optimisation.emplace();
             record.optimisation->analyticGradient = HasAnalyticGradient(settings.reference, settings.method);
@@ -383,7 +504,7 @@ namespace SCESS::Viewer {
         mStartTime = std::chrono::steady_clock::now();
 
         //The worker keeps its own reference to the molecule so it may be replaced in the UI meanwhile
-        mThread.Start([this, settings, molecule = mMolecule, record = std::move(record)]() mutable {
+        mThread.Start([this, settings, molecule = std::move(molecule), record = std::move(record)]() mutable {
             Run(settings, molecule, std::move(record));
         });
     }
@@ -444,7 +565,8 @@ namespace SCESS::Viewer {
                                                  const Integrals::MolInts *&mints) {
         const bool reuse = settings.reuseSCF && settings.method != Method::None && mRHFCache &&
                            mRHFCache->moleculeVersion == moleculeVersion && mRHFCache->basis == settings.basis &&
-                           mRHFCache->convergence == settings.scfConvergence;
+                           mRHFCache->convergence == settings.scfConvergence &&
+                           mRHFCache->charge == molecule.GetNetCharge();
         if (reuse) {
             mConsole << "Reusing the RHF solution of the previous calculation (E(RHF) = " << mRHFCache->wfn.E_HF
                     << " hartrees)\n";
@@ -457,6 +579,7 @@ namespace SCESS::Viewer {
             cache->moleculeVersion = moleculeVersion;
             cache->basis = settings.basis;
             cache->convergence = settings.scfConvergence;
+            cache->charge = molecule.GetNetCharge();
             //A cancelled solution is incomplete and must not be reused
             if (!mThread.ShouldStop())
                 mRHFCache = std::move(cache);
@@ -472,6 +595,10 @@ namespace SCESS::Viewer {
 
     void CalculationSession::RunConventional(const CalculationSettings &settings, const Molecule &molecule,
                                              CalculationRecord &record, HF::HF_Wfn *scfOut) {
+        if (IsMCSCF(settings.method)) {
+            RunMCSCF(settings, molecule, record);
+            return;
+        }
         const BasisSet basis(settings.basis, molecule);
         auto SetOrbitals = [&record, &basis](std::vector<OrbitalSpin> spins) {
             auto set = std::make_shared<OrbitalSet>();
@@ -620,6 +747,47 @@ namespace SCESS::Viewer {
                     record.status = RecordStatus::NotConverged;
                 break;
             }
+            case Method::CCSDT:
+            case Method::CCSDT_Q:
+            case Method::CCSDTQ: {
+                const CC::RCCSDT_Wfn wfn = settings.method == Method::CCSDT
+                                               ? CC::RCCSDT(rhf, *mints, &mThread, &mConsole)
+                                               : settings.method == Method::CCSDT_Q
+                                                     ? CC::RCCSDT_Q(rhf, *mints, &mThread, &mConsole)
+                                                     : CC::RCCSDTQ(rhf, *mints, &mThread, &mConsole);
+                record.components.push_back({settings.method == Method::CCSDTQ
+                                                 ? "E(CCSDTQ correlation)"
+                                                 : "E(CCSDT correlation)", wfn.E_CC});
+                if (settings.method == Method::CCSDT_Q) {
+                    record.components.push_back({"E[Q]", wfn.E_Q_Bracket});
+                    record.components.push_back({"E(Q)", wfn.E_Q});
+                }
+                record.total = rhf.E_HF + wfn.E_CC + wfn.E_Q;
+                if (!wfn.converged)
+                    record.status = RecordStatus::NotConverged;
+                break;
+            }
+            case Method::CC_N: {
+                const CC::Generic::GenericCC_Wfn wfn = CC::Generic::CC(rhf, *mints, settings.ccLevel,
+                                                                       settings.ccPerturbative, &mThread, &mConsole);
+                if (wfn.level == 0) {
+                    record.status = RecordStatus::Failed;
+                    record.message = "Not run: see the console (the amplitudes would need too much memory)";
+                    break;
+                }
+                record.components.push_back({"E(" + CC::Generic::MethodName(wfn.level, false) + " correlation)",
+                                             wfn.E_CC});
+                if (settings.ccPerturbative)
+                    record.components.push_back({"E(" + CC::Generic::MethodName(wfn.level, true) + " correction)",
+                                                 wfn.E_PT});
+                record.total = rhf.E_HF + wfn.E_CC + wfn.E_PT;
+                if (wfn.level < settings.ccLevel)
+                    record.message = "There are no excitations above level " + std::to_string(wfn.level) +
+                                     ", so this is full CI";
+                if (!wfn.converged)
+                    record.status = RecordStatus::NotConverged;
+                break;
+            }
             case Method::FCI: {
                 const CI::CI_Wfn ci = CI::CI(rhf, *mints, Vnn, -1, &mThread, &mConsole);
                 if (ci.E_CI.size() == 0)
@@ -639,6 +807,64 @@ namespace SCESS::Viewer {
             default:
                 throw std::logic_error("Not a conventional method");
         }
+    }
+
+    void CalculationSession::RunMCSCF(const CalculationSettings &settings, const Molecule &molecule,
+                                      CalculationRecord &record) {
+        const MCSCF::CASOptions options = MakeCASOptions(settings);
+        const bool scf = settings.method == Method::CASSCF;
+        const BasisSet basis(settings.basis, molecule);
+
+        //Closed-shell singlets start from (the cached) RHF, open shells from UHF natural orbitals
+        Integrals::MolInts ownIntegrals;
+        const Integrals::MolInts *mints = nullptr;
+        MCSCF::StartingOrbitals start;
+        if (!MCSCF::UsesNaturalOrbitals(molecule, options)) {
+            const HF::HF_Wfn &rhf = RunRHF(settings, molecule, basis, record.moleculeVersion, mints);
+            if (mThread.ShouldStop() || !mints)
+                return;
+            start = MCSCF::StartingOrbitalsFromRHF(rhf);
+        } else {
+            ownIntegrals = Integrals::EvaluateMolecularIntegrals(basis, molecule.GetAtoms(), &mThread);
+            if (mThread.ShouldStop())
+                return;
+            mints = &ownIntegrals;
+            start = MCSCF::MakeStartingOrbitals(*mints, molecule, options, &mThread, &mConsole);
+            record.reference = Reference::UHF;
+        }
+        if (mThread.ShouldStop())
+            return;
+
+        const MCSCF::CAS_Wfn wfn = MCSCF::RunCAS(scf, *mints, molecule, start, options, &mThread, &mConsole);
+        if (mThread.ShouldStop())
+            return;
+
+        const std::string name = MCSCF::MethodName(scf, settings.casElectrons, settings.casOrbitals);
+        record.components.push_back({"E(" + start.referenceName + ")", start.E_reference});
+        record.referenceEnergy = start.E_reference;
+        record.components.push_back({"E(" + name + " correlation)", wfn.energy - start.E_reference});
+        if (scf)
+            record.components.push_back({"E(CASCI, starting orbitals)", wfn.E_startCASCI, false});
+        record.total = wfn.energy;
+        if (!wfn.converged)
+            record.status = RecordStatus::NotConverged;
+
+        std::ostringstream message;
+        message << std::fixed << std::setprecision(4) << "<S^2> = " << wfn.spinSquared << "; natural occupations";
+        for (Eigen::Index t = 0; t < wfn.partition.nActive; t++)
+            message << ' ' << std::setprecision(3) << wfn.occupations(wfn.partition.nInactive + t);
+        if (wfn.targetRoot != settings.casRoot)
+            message << "; followed to root " << wfn.targetRoot;
+        if (scf)
+            message << "; " << wfn.iterations << " macro-iterations";
+        record.message = message.str();
+
+        //Whole occupations for the orbital list (the natural occupations are in the message)
+        const Eigen::VectorXi occupation = wfn.occupations.array().round().cast<int>();
+        auto set = std::make_shared<OrbitalSet>();
+        set->spins = {MakeOrbitalSpin("", wfn.orbitalEnergies, occupation, wfn.C)};
+        set->basis = basis;
+        record.orbitals = std::move(set);
     }
 
     void CalculationSession::RunF12(const CalculationSettings &settings, const Molecule &molecule,

@@ -73,6 +73,22 @@ namespace SCESS::Viewer {
         bool reuseSCF = true;
         double scfConvergence = 1E-10;
         int scfMaxIterations = 100;
+        //CC(n): the excitation level and the perturbative (n+1) correction
+        int ccLevel = 4;
+        bool ccPerturbative = false;
+        //Net charge and multiplicity (0 = the lowest) of the molecule. A multiplicity applies to UHF and the CAS
+        //methods only.
+        int charge = 0;
+        int multiplicity = 0;
+        //CASCI / CASSCF: the active space, the state, the active orbitals ("" for those after the inactive ones, or
+        //1-based numbers of the starting orbitals, e.g. "5,6,7,8") and the CASSCF convergence
+        int casElectrons = 2;
+        int casOrbitals = 2;
+        int casRoot = 0;
+        std::string casActiveOrbitals;
+        double mcscfConvergence = 1e-8;
+        int mcscfMaxIterations = 100;
+        bool mcscfStabilityCheck = true;
         //QMC methods: a fixed seed gives a reproducible result
         bool fixedSeed = false;
         uint64_t seed = 1;
@@ -141,6 +157,10 @@ namespace SCESS::Viewer {
         [[nodiscard]] std::vector<std::string> Warnings() const;
         //Whether the next calculation will reuse the cached RHF solution
         [[nodiscard]] bool WillReuseSCF() const;
+        //Electrons of the molecule with the charge of the settings, and the multiplicity in use (that of the
+        //settings, or the lowest)
+        [[nodiscard]] long Electrons() const;
+        [[nodiscard]] int Multiplicity() const;
 
         // -- Running --
         [[nodiscard]] bool CanStart() const { return !IsRunning() && Problems().empty(); }
@@ -188,6 +208,7 @@ namespace SCESS::Viewer {
             uint64_t moleculeVersion = 0;
             std::string basis;
             double convergence = 0.0;
+            int charge = 0;
             HF::HF_Wfn wfn;
             Integrals::MolInts mints;
         };
@@ -197,6 +218,7 @@ namespace SCESS::Viewer {
         void RunConventional(const CalculationSettings &settings, const Molecule &molecule, CalculationRecord &record,
                              HF::HF_Wfn *scfOut = nullptr);
         void RunF12(const CalculationSettings &settings, const Molecule &molecule, CalculationRecord &record);
+        void RunMCSCF(const CalculationSettings &settings, const Molecule &molecule, CalculationRecord &record);
         //GDIIS geometry optimisation with the settings' method, leaving the calculation at the last geometry in record
         void RunOptimisation(CalculationSettings settings, const Molecule &start, CalculationRecord &record);
         const HF::HF_Wfn &RunRHF(const CalculationSettings &settings, const Molecule &molecule,
@@ -227,6 +249,7 @@ namespace SCESS::Viewer {
             uint64_t moleculeVersion = 0;
             std::string basis;
             double convergence = 0.0;
+            int charge = 0;
         };
         std::optional<RHFCacheKey> mRHFCacheKey;
 
