@@ -642,13 +642,24 @@ namespace SCESS::Viewer {
                                            : Integrals::LibCint::NuclearModel::Point;
                 options.convergeLimit = settings.scfConvergence;
                 options.maxIterations = (size_t) settings.scfMaxIterations;
+                options.qed.vacuumPolarisation = settings.qedVacuumPolarisation;
+                options.qed.selfEnergy = settings.qedSelfEnergy;
+                options.qed.relax = settings.qedRelax;
                 const bool correlated = IsDiracCoulomb(settings.method);
                 HF::DiracInts ints;
                 const HF::DHF_Wfn dhf = HF::DHF(molecule, basis, options, &mThread, &mConsole,
                                                 correlated ? &ints : nullptr);
                 if (mThread.ShouldStop())
                     return;
-                record.components.push_back({"E(DHF)", dhf.E_DHF});
+                if (dhf.qed.included) {
+                    record.components.push_back({"E(DHF without QED)", dhf.qed.E_NoQED});
+                    record.components.push_back({"E1(QED VP)", dhf.qed.E1_VP});
+                    record.components.push_back({"E1(QED SE)", dhf.qed.E1_SE});
+                    if (dhf.qed.relaxed)
+                        record.components.push_back({"E(QED relaxation)", dhf.qed.E_relaxation});
+                    record.components.push_back({"E(DHF+QED)", dhf.E_DHF});
+                } else
+                    record.components.push_back({"E(DHF)", dhf.E_DHF});
                 record.total = record.referenceEnergy = dhf.E_DHF;
                 if (!dhf.converged)
                     record.status = RecordStatus::NotConverged;

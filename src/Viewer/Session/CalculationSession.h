@@ -15,6 +15,7 @@
 //
 #include "Quantum/Basis/BasisSet.h"
 #include "Quantum/HF/HF.h"
+#include "Quantum/HF/QED/QED.h"
 #include "Quantum/Integrals/Integrals.h"
 #include "Quantum/Molecule.h"
 #include "Viewer/Session/CalculationRecord.h"
@@ -64,6 +65,11 @@ namespace SCESS::Viewer {
         //Dirac-Hartree-Fock: include the (SS|SS) integrals, and the Gaussian (rather than point) nuclear model
         bool dhfIncludeSSSS = true;
         bool dhfGaussianNucleus = false;
+        //Dirac-Hartree-Fock QED corrections: the vacuum polarisation and self-energy potentials, and whether the
+        //spinors are relaxed with them (otherwise first order only)
+        HF::QEDVacuumPolarisation qedVacuumPolarisation = HF::QEDVacuumPolarisation::None;
+        HF::QEDSelfEnergy qedSelfEnergy = HF::QEDSelfEnergy::None;
+        bool qedRelax = true;
         //Dirac-Coulomb correlated methods: frozen core electrons (spinors), and whether to leave out the virtual
         //spinors above dcVirtualCutoff (hartrees)
         int dcFrozenCore = 0;

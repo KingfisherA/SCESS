@@ -246,6 +246,41 @@ namespace SCESS::Viewer {
                     ImGui::EndCombo();
                 }
 
+                Widgets::PropertyRow("QED: VP", "Vacuum polarisation potential added to the core Hamiltonian: "
+                                     "the Uehling potential of each nucleus, optionally with the simple "
+                                     "Wichmann-Kroll potential of Flambaum and Ginges");
+                constexpr HF::QEDVacuumPolarisation VPS[] = {
+                    HF::QEDVacuumPolarisation::None, HF::QEDVacuumPolarisation::Uehling,
+                    HF::QEDVacuumPolarisation::UehlingWichmannKroll
+                };
+                if (ImGui::BeginCombo("##qedvp", HF::QEDName(settings.qedVacuumPolarisation))) {
+                    for (const HF::QEDVacuumPolarisation vp: VPS)
+                        if (ImGui::Selectable(HF::QEDName(vp), settings.qedVacuumPolarisation == vp))
+                            settings.qedVacuumPolarisation = vp;
+                    ImGui::EndCombo();
+                }
+
+                Widgets::PropertyRow("QED: SE", "Electron self-energy: the Flambaum-Ginges radiative potential, or "
+                                     "the Shabaev-Tupitsyn-Yerokhin model QED operator (nuclei with Z >= 10)");
+                constexpr HF::QEDSelfEnergy SES[] = {
+                    HF::QEDSelfEnergy::None, HF::QEDSelfEnergy::FlambaumGinges, HF::QEDSelfEnergy::ModelOperator
+                };
+                if (ImGui::BeginCombo("##qedse", HF::QEDName(settings.qedSelfEnergy))) {
+                    for (const HF::QEDSelfEnergy se: SES)
+                        if (ImGui::Selectable(HF::QEDName(se), settings.qedSelfEnergy == se))
+                            settings.qedSelfEnergy = se;
+                    ImGui::EndCombo();
+                }
+
+                const bool anyQED = settings.qedVacuumPolarisation != HF::QEDVacuumPolarisation::None ||
+                                    settings.qedSelfEnergy != HF::QEDSelfEnergy::None;
+                Widgets::PropertyRow("QED: relax", "Converge DHF again with the QED potentials in the Fock matrix "
+                                     "(relaxed spinors, used by the correlated methods). Otherwise only the first "
+                                     "order QED energy of the DHF density is added.");
+                ImGui::BeginDisabled(!anyQED);
+                ImGui::Checkbox("##qedrelax", &settings.qedRelax);
+                ImGui::EndDisabled();
+
                 if (IsDiracCoulomb(settings.method)) {
                     Widgets::PropertyRow("Frozen core", "Core electrons (one per spinor) left uncorrelated, e.g. 10 "
                                          "for the 1s, 2s and 2p of argon");
