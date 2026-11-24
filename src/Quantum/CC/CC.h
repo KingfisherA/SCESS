@@ -200,4 +200,86 @@ double RCCSD_TriplesCorrection(const RCCSD_Integrals &ints,
 RCCSD_Wfn RCCSD_T(const HFWfn &rhfWfn, const Integrals::MolInts &mints,
                   const DH::Thread *thread = nullptr,
                   std::stringstream *console = nullptr);
+//
+//
+//-- Closed-shell (spin-adapted, spatial orbital) CCSDT, CCSDT(Q) and CCSDTQ --
+//
+// Ports of PySCF's rccsdt_highm, rccsdt_q and rccsdtq_highm (Matthews and
+// Stanton, J. Chem. Phys. 142, 064108 (2015)): the T1-dressed equations with
+// the full (non-orthogonally spin-adapted) T3 indexed (i, j, k, a, b, c) and T4
+// indexed (i, j, k, l, a, b, c, d). The T1 dressing transforms every block of
+// the integrals, so all nmo^4 of them are held.
+using T3Tensor = Eigen::Tensor<double, 6>;
+using T4Tensor = Eigen::Tensor<double, 8>;
+//
+struct RCCSDT_Integrals {
+  Eigen::Index nOcc = 0, nVirt = 0;
+  // (pq|rs) over every molecular orbital, chemists' notation, occupied first
+  TEITensor chem;
+  // The Fock matrix over the molecular orbitals
+  Eigen::MatrixXd fock;
+};
+//
+// The integrals from a RHF determinant
+RCCSDT_Integrals MakeRCCSDTIntegrals(const HFWfn &rhfWfn,
+                                     const Integrals::MolInts &mints);
+//
+struct RCCSDT_Wfn {
+  // CCSDT (or CCSDTQ) correlation energy
+  double E_CC = 0.0;
+  // The [Q] and (Q) corrections (CCSDT(Q) only)
+  double E_Q_Bracket = 0.0;
+  double E_Q = 0.0;
+  bool converged = false;
+  T1Tensor t1;
+  T2Tensor t2;
+  T3Tensor t3;
+  // CCSDTQ only
+  T4Tensor t4;
+};
+//
+// Solves the closed-shell CCSDT equations with DIIS in canonical orbitals
+RCCSDT_Wfn SolveRCCSDT_DIIS(const RCCSDT_Integrals &ints,
+                            const Eigen::VectorXd &orbitalEnergies,
+                            const DH::Thread *thread = nullptr,
+                            std::stringstream *console = nullptr);
+//
+// Closed-shell CCSDT from a RHF determinant
+RCCSDT_Wfn RCCSDT(const HFWfn &rhfWfn, const Integrals::MolInts &mints,
+                  const DH::Thread *thread = nullptr,
+                  std::stringstream *console = nullptr);
+//
+// Solves the closed-shell CCSDTQ equations (rccsdtq_highm, with the full T4)
+// with DIIS on t1, t2 and t3 in canonical orbitals
+RCCSDT_Wfn SolveRCCSDTQ_DIIS(const RCCSDT_Integrals &ints,
+                             const Eigen::VectorXd &orbitalEnergies,
+                             const DH::Thread *thread = nullptr,
+                             std::stringstream *console = nullptr);
+//
+// Closed-shell CCSDTQ from a RHF determinant
+RCCSDT_Wfn RCCSDTQ(const HFWfn &rhfWfn, const Integrals::MolInts &mints,
+                   const DH::Thread *thread = nullptr,
+                   std::stringstream *console = nullptr);
+//
+struct QuadruplesCorrection {
+  // [Q] = <0|T2^+ (V T4)_C|0> and (Q) = [Q] + <0|T3^+ (V T4)_C|0>
+  double bracket = 0.0;
+  double paren = 0.0;
+};
+//
+/**
+ * The [Q] and (Q) corrections (Bomble et al., J. Chem. Phys. 123, 054101
+ * (2005), as in PySCF's rccsdt_q) from converged CCSDT T2 and T3, evaluated
+ * over the unique occupied quadruples i <= j <= k <= l with v^4 work arrays
+ */
+QuadruplesCorrection RCCSDT_QuadruplesCorrection(
+    const RCCSDT_Integrals &ints, const Eigen::VectorXd &orbitalEnergies,
+    const T2Tensor &t2, const T3Tensor &t3,
+    const DH::Thread *thread = nullptr);
+//
+// Closed-shell CCSDT(Q) from a RHF determinant; E_Q_Bracket and E_Q hold the
+// corrections
+RCCSDT_Wfn RCCSDT_Q(const HFWfn &rhfWfn, const Integrals::MolInts &mints,
+                    const DH::Thread *thread = nullptr,
+                    std::stringstream *console = nullptr);
 } // namespace SCESS::CC

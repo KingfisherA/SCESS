@@ -4,6 +4,7 @@
 //
 #include <cfloat>
 
+#include "Quantum/CC/AmplitudeDIIS.h"
 #include "Quantum/CC/CC.h"
 #include "Quantum/HF/HF.h"
 #include "Quantum/Integrals/IntegralTransforms.h"
@@ -319,59 +320,9 @@ namespace SCESS::CC {
             t2 = t2new / eijab;
         }
 
-        //Direct inversion in the iterative subspace over a flattened amplitude vector
-        class AmplitudeDIIS {
-        public:
-            explicit AmplitudeDIIS(size_t maxVectors) : mMaxVectors(maxVectors) {
-            }
+        VectorXd Flatten(const Tensor2 &t1, const Tensor4 &t2) { return FlattenAmplitudes(t1, t2); }
 
-            //Stores the amplitudes and their change in the last iteration, returning the extrapolated amplitudes
-            VectorXd Extrapolate(const VectorXd &amplitudes, const VectorXd &error) {
-                mAmplitudes.push_back(amplitudes);
-                mErrors.push_back(error);
-                if (mErrors.size() > mMaxVectors) {
-                    mAmplitudes.erase(mAmplitudes.begin());
-                    mErrors.erase(mErrors.begin());
-                }
-
-                const Index n = (Index) mErrors.size();
-                MatrixXd B = MatrixXd::Constant(n + 1, n + 1, -1.0);
-                B(n, n) = 0.0;
-                for (Index i = 0; i < n; i++)
-                    for (Index j = 0; j < n; j++)
-                        B(i, j) = mErrors[i].dot(mErrors[j]);
-
-                //Scale for the conditioning of the solve
-                const double maxVal = B.topLeftCorner(n, n).cwiseAbs().maxCoeff();
-                if (maxVal > 0.0)
-                    B.topLeftCorner(n, n) /= maxVal;
-
-                VectorXd rhs = VectorXd::Zero(n + 1);
-                rhs(n) = -1.0;
-                const VectorXd coefficients = B.fullPivLu().solve(rhs);
-
-                VectorXd result = VectorXd::Zero(amplitudes.size());
-                for (Index i = 0; i < n; i++)
-                    result += coefficients(i) * mAmplitudes[i];
-                return result;
-            }
-
-        private:
-            size_t mMaxVectors;
-            std::vector<VectorXd> mAmplitudes, mErrors;
-        };
-
-        VectorXd Flatten(const Tensor2 &t1, const Tensor4 &t2) {
-            VectorXd v(t1.size() + t2.size());
-            v.head(t1.size()) = Map<const VectorXd>(t1.data(), t1.size());
-            v.tail(t2.size()) = Map<const VectorXd>(t2.data(), t2.size());
-            return v;
-        }
-
-        void Unflatten(const VectorXd &v, Tensor2 &t1, Tensor4 &t2) {
-            Map<VectorXd>(t1.data(), t1.size()) = v.head(t1.size());
-            Map<VectorXd>(t2.data(), t2.size()) = v.tail(t2.size());
-        }
+        void Unflatten(const VectorXd &v, Tensor2 &t1, Tensor4 &t2) { UnflattenAmplitudes(v, t1, t2); }
     }
     //
     //

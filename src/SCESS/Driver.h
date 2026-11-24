@@ -31,7 +31,20 @@ namespace SCESS::Driver {
         //Dirac-Coulomb correlated methods on a DHF reference
         DC_MP2,
         DC_CCSD,
-        DC_CCSD_T
+        DC_CCSD_T,
+        //Closed-shell CCSDT, CCSDT(Q) and CCSDTQ, and coupled cluster to any excitation level (GenericCCOptions)
+        CCSDT,
+        CCSDT_Q,
+        CCSDTQ,
+        CC_N
+    };
+    //
+    //The generic coupled cluster method CC(n) (Method::CC_N)
+    struct GenericCCOptions {
+        //The excitation level n
+        int level = 4;
+        //Add the perturbative CC(n)(n+1) correction
+        bool perturbative = false;
     };
     //
     bool IsDiracCoulomb(Method method);
@@ -53,7 +66,8 @@ namespace SCESS::Driver {
                           const char *moleculeName = nullptr,
                           Optimise::Convergence convergence = Optimise::Convergence::Normal,
                           const HF::DHFOptions &dhfOptions = {},
-                          const DC::ActiveSpace &active = {});
+                          const DC::ActiveSpace &active = {},
+                          const GenericCCOptions &cc = {});
 
     // -- Self-consistent field theories --
 
@@ -93,6 +107,15 @@ namespace SCESS::Driver {
     void CCSD(const char *basisSetName, const Molecule& mol, const char *moleculeName = nullptr);
     //Coupled cluster singles and doubles with perturbative triples driver
     void CCSD_T(const char *basisSetName, const Molecule& mol, const char *moleculeName = nullptr);
+    //Closed-shell coupled cluster singles, doubles and triples driver, with the [Q] and (Q) corrections if
+    //quadruples
+    void CCSDT(const char *basisSetName, const Molecule& mol, const char *moleculeName = nullptr,
+               bool quadruples = false);
+    //Closed-shell coupled cluster singles, doubles, triples and quadruples driver
+    void CCSDTQ(const char *basisSetName, const Molecule& mol, const char *moleculeName = nullptr);
+    //Coupled cluster to any excitation level driver (spin orbitals, generated equations)
+    void GenericCC(const char *basisSetName, const Molecule& mol, const char *moleculeName,
+                   const GenericCCOptions &options);
     //Coupled cluster quantum monte carlo driver
     void CCQMC(const char *basisSetName, const Molecule& mol, const char *moleculeName = nullptr,
                std::optional<uint64_t> seed = std::nullopt);

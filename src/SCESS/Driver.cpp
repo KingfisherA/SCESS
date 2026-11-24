@@ -12,6 +12,7 @@
 #include "Quantum/DFT/DFT.h"
 #include "Quantum/HF/HF.h"
 #include "Quantum/CC/CC.h"
+#include "Quantum/CC/Generic/GenericCC.h"
 #include "Quantum/F12/F12.h"
 #include "Quantum/F12_QMC/F12_QMC.h"
 //
@@ -328,6 +329,88 @@ namespace SCESS::Driver {
         fmt::print("  E(Total) = {} hartrees\n", ccsdWfn.E_CCSD + rhfWfn.E_HF + ccsdWfn.E_T);
     }
     //
+    namespace {
+        //The RHF reference of a coupled cluster driver, printing its output
+        HF::HF_Wfn ReferenceRHF(const char *basisSetName, const Molecule &mol, Integrals::MolInts &mints) {
+            const BasisSet basisSet(basisSetName, mol);
+            std::stringstream console;
+            HF::HF_Wfn rhfWfn = HF::RHF(mol, basisSet, 1e-08, 100, &mints, nullptr, &console);
+            fmt::print("{}\n", console.str());
+            return rhfWfn;
+        }
+    }
+    //
+    void CCSDT(const char *basisSetName, const Molecule &mol, const char *moleculeName, bool quadruples) {
+        const char *name = quadruples ? "CCSDT(Q)" : "CCSDT";
+        fmt::print(fmt::emphasis::bold, "--- Performing {} calculation on {} ---\n", name,
+                   moleculeName ? moleculeName : "unknown");
+        Integrals::MolInts mints;
+        const HF::HF_Wfn rhfWfn = ReferenceRHF(basisSetName, mol, mints);
+        std::stringstream console;
+        const CC::RCCSDT_Wfn wfn = quadruples
+                                       ? CC::RCCSDT_Q(rhfWfn, mints, nullptr, &console)
+                                       : CC::RCCSDT(rhfWfn, mints, nullptr, &console);
+        fmt::print("{}\n", console.str());
+        if (!wfn.converged) {
+            fmt::print(fg(fmt::color::crimson), "CCSDT failed to converge\n");
+            return;
+        }
+        fmt::print("\n\n--- {} Single Point Energy ---\n", name);
+        fmt::print("  Molecule = {}\n", moleculeName ? moleculeName : "unknown");
+        fmt::print("  E(RHF) = {:.10f} hartrees\n", rhfWfn.E_HF);
+        fmt::print("  E(CCSDT correlation) = {:.10f} hartrees\n", wfn.E_CC);
+        if (quadruples) {
+            fmt::print("  E[Q] = {:.10f} hartrees\n", wfn.E_Q_Bracket);
+            fmt::print("  E(Q) = {:.10f} hartrees\n", wfn.E_Q);
+        }
+        fmt::print("  E(Total) = {:.10f} hartrees\n", rhfWfn.E_HF + wfn.E_CC + wfn.E_Q);
+    }
+    //
+    void CCSDTQ(const char *basisSetName, const Molecule &mol, const char *moleculeName) {
+        fmt::print(fmt::emphasis::bold, "--- Performing CCSDTQ calculation on {} ---\n",
+                   moleculeName ? moleculeName : "unknown");
+        Integrals::MolInts mints;
+        const HF::HF_Wfn rhfWfn = ReferenceRHF(basisSetName, mol, mints);
+        std::stringstream console;
+        const CC::RCCSDT_Wfn wfn = CC::RCCSDTQ(rhfWfn, mints, nullptr, &console);
+        fmt::print("{}\n", console.str());
+        if (!wfn.converged) {
+            fmt::print(fg(fmt::color::crimson), "CCSDTQ failed to converge\n");
+            return;
+        }
+        fmt::print("\n\n--- CCSDTQ Single Point Energy ---\n");
+        fmt::print("  Molecule = {}\n", moleculeName ? moleculeName : "unknown");
+        fmt::print("  E(RHF) = {:.10f} hartrees\n", rhfWfn.E_HF);
+        fmt::print("  E(CCSDTQ correlation) = {:.10f} hartrees\n", wfn.E_CC);
+        fmt::print("  E(Total) = {:.10f} hartrees\n", rhfWfn.E_HF + wfn.E_CC);
+    }
+    //
+    void GenericCC(const char *basisSetName, const Molecule &mol, const char *moleculeName,
+                   const GenericCCOptions &options) {
+        const std::string name = CC::Generic::MethodName(options.level, options.perturbative);
+        fmt::print(fmt::emphasis::bold, "--- Performing {} calculation on {} ---\n", name,
+                   moleculeName ? moleculeName : "unknown");
+        Integrals::MolInts mints;
+        const HF::HF_Wfn rhfWfn = ReferenceRHF(basisSetName, mol, mints);
+        std::stringstream console;
+        const CC::Generic::GenericCC_Wfn wfn = CC::Generic::CC(rhfWfn, mints, options.level, options.perturbative,
+                                                               nullptr, &console);
+        fmt::print("{}\n", console.str());
+        if (!wfn.converged) {
+            fmt::print(fg(fmt::color::crimson), "{} did not run or failed to converge\n", name);
+            return;
+        }
+        const std::string solved = CC::Generic::MethodName(wfn.level, false);
+        fmt::print("\n\n--- {} Single Point Energy ---\n", CC::Generic::MethodName(wfn.level, options.perturbative));
+        fmt::print("  Molecule = {}\n", moleculeName ? moleculeName : "unknown");
+        fmt::print("  E(RHF) = {:.10f} hartrees\n", rhfWfn.E_HF);
+        fmt::print("  E({} correlation) = {:.10f} hartrees\n", solved, wfn.E_CC);
+        if (options.perturbative)
+            fmt::print("  E({} correction) = {:.10f} hartrees\n", CC::Generic::MethodName(wfn.level, true),
+                       wfn.E_PT);
+        fmt::print("  E(Total) = {:.10f} hartrees\n", rhfWfn.E_HF + wfn.E_CC + wfn.E_PT);
+    }
+    //
     void CCQMC(const char *basisSetName, const Molecule &mol, const char *moleculeName,
                std::optional<uint64_t> seed) {
         fmt::print(fmt::emphasis::bold, "--- Performing CCQMC calculation on {} ---\n",
@@ -490,7 +573,8 @@ namespace SCESS::Driver {
         //method's output goes to console.
         std::optional<double> Energy(Method method, const char *basisSetName, const char *cabsName,
                                      const Molecule &mol, std::stringstream &console,
-                                     const HF::DHFOptions &dhfOptions, const DC::ActiveSpace &active) {
+                                     const HF::DHFOptions &dhfOptions, const DC::ActiveSpace &active,
+                                     const GenericCCOptions &cc) {
             if (IsStochastic(method))
                 throw std::invalid_argument("A stochastic method has no well-defined geometry gradient");
 
@@ -558,6 +642,25 @@ namespace SCESS::Driver {
                         return std::nullopt;
                     return rhf.E_HF + ccsd.E_CCSD + (method == Method::CCSD_T ? ccsd.E_T : 0.0);
                 }
+                case Method::CCSDT:
+                case Method::CCSDT_Q:
+                case Method::CCSDTQ: {
+                    const CC::RCCSDT_Wfn wfn = method == Method::CCSDT
+                                                   ? CC::RCCSDT(rhf, mints, nullptr, &console)
+                                                   : method == Method::CCSDT_Q
+                                                         ? CC::RCCSDT_Q(rhf, mints, nullptr, &console)
+                                                         : CC::RCCSDTQ(rhf, mints, nullptr, &console);
+                    if (!wfn.converged)
+                        return std::nullopt;
+                    return rhf.E_HF + wfn.E_CC + wfn.E_Q;
+                }
+                case Method::CC_N: {
+                    const CC::Generic::GenericCC_Wfn wfn = CC::Generic::CC(rhf, mints, cc.level, cc.perturbative,
+                                                                           nullptr, &console);
+                    if (!wfn.converged)
+                        return std::nullopt;
+                    return rhf.E_HF + wfn.E_CC + wfn.E_PT;
+                }
                 case Method::FCI: {
                     const CI::CI_Wfn ci = CI::CI(rhf, mints, mol.CalculateVnn(), -1, nullptr, &console);
                     if (ci.E_CI.size() == 0)
@@ -572,7 +675,8 @@ namespace SCESS::Driver {
     //
     bool OptimiseGeometry(Method method, const char *basisSetName, const char *cabsName, const Molecule &mol,
                           const char *moleculeName, Optimise::Convergence convergence,
-                          const HF::DHFOptions &dhfOptions, const DC::ActiveSpace &active) {
+                          const HF::DHFOptions &dhfOptions, const DC::ActiveSpace &active,
+                          const GenericCCOptions &cc) {
         fmt::print(fmt::emphasis::bold, "--- Optimising the geometry of {} ---\n",
                    moleculeName ? moleculeName : "unknown");
         if (IsStochastic(method)) {
@@ -606,7 +710,7 @@ namespace SCESS::Driver {
 
             auto E = [&](const Molecule &g) {
                 console.str("");
-                return Energy(method, basisSetName, cabsName, g, console, dhfOptions, active);
+                return Energy(method, basisSetName, cabsName, g, console, dhfOptions, active, cc);
             };
             const std::optional<double> energy = E(m);
             if (!energy)

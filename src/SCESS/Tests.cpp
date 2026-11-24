@@ -12,6 +12,7 @@
 #include "Quantum/CC/CC.h"
 #include "Quantum/CI/CI.h"
 #include "Quantum/CC/DiracCC.h"
+#include "Quantum/CC/Generic/GenericCC.h"
 #include "Quantum/DFT/DFT.h"
 #include "Quantum/ForceField/Minimiser.h"
 #include "Quantum/ForceField/UFF.h"
@@ -65,6 +66,20 @@ constexpr double H2O_DZ_LDA = -75.8546697669;
 constexpr double H2O_631G_RHF = -75.9839769556;
 constexpr double H2O_631G_CISD = -76.1140647850;
 constexpr double H2O_631G_FCI = -76.1208485488;
+// Closed-shell CCSDT, [Q], (Q) and CCSDTQ correlation energies from
+// Scripts/verification/ccsdt_check.py (PySCF's rccsdt_highm, rccsdt_q and
+// rccsdtq_highm with SCESS's basis set files)
+constexpr double H2O_CCSDT = -0.0494958092;
+constexpr double H2O_Q_BRACKET = -0.0000152557;
+constexpr double H2O_Q = -0.0000156981;
+constexpr double H2O_CCSDTQ = -0.0495190250;
+constexpr double H2O_631G_CCSDT = -0.1364298132;
+constexpr double H2O_631G_Q_BRACKET = -0.0004479662;
+constexpr double H2O_631G_Q = -0.0004559532;
+constexpr double H2O_631G_CCSDTQ = -0.1368601996;
+constexpr double H2O_DZ_CCSDT = -0.2165249264;
+constexpr double H2O_DZ_Q_BRACKET = -0.0004393094;
+constexpr double H2O_DZ_Q = -0.0004870089;
 // He / def2-TZVP
 constexpr double He_RHF = -2.8598954257;
 constexpr double He_FCI = -2.8929575257;
@@ -820,12 +835,53 @@ int RunRegressionTests() {
     const CC::CCSD_Wfn spinCCSD = CC::CCSD_T(rhf, mints);
     CheckEnergy("E(T), closed-shell vs spin orbitals", ccsd.E_T,
                 spinCCSD.E_T, 1e-7);
+    // STO-3G coefficients differ slightly from PySCF's (see E(RHF))
+    const CC::RCCSDT_Wfn ccsdt = CC::RCCSDT_Q(rhf, mints);
+    CheckEnergy("E(CCSDT correlation)", ccsdt.E_CC, Reference::H2O_CCSDT,
+                2e-8);
+    CheckEnergy("E[Q]", ccsdt.E_Q_Bracket, Reference::H2O_Q_BRACKET, 1e-9);
+    CheckEnergy("E(Q)", ccsdt.E_Q, Reference::H2O_Q, 1e-9);
+    const CC::RCCSDT_Wfn ccsdtq = CC::RCCSDTQ(rhf, mints);
+    CheckEnergy("E(CCSDTQ correlation)", ccsdtq.E_CC, Reference::H2O_CCSDTQ,
+                2e-8);
+    // The generic CC(n) from generated spin-orbital equations, against the
+    // explicit closed-shell codes and (n = 4, which has every excitation of
+    // the 4 virtual spin orbitals) full CI
+    const CC::Generic::SpinOrbitalSystem so =
+        CC::Generic::MakeSpinOrbitalSystem(rhf, mints);
+    const CC::Generic::GenericCC_Wfn cc2 = CC::Generic::SolveCC(so, 2, true);
+    CheckEnergy("CC(2) vs closed-shell CCSD", cc2.E_CC, ccsd.E_CCSD, 1e-9);
+    CheckEnergy("CC(2)(3) vs closed-shell (T)", cc2.E_PT, ccsd.E_T, 1e-9);
+    const CC::Generic::GenericCC_Wfn cc3 = CC::Generic::SolveCC(so, 3, true);
+    CheckEnergy("CC(3) vs closed-shell CCSDT", cc3.E_CC, ccsdt.E_CC, 1e-9);
+    CheckEnergy("CC(3)(4) vs closed-shell (Q)", cc3.E_PT, ccsdt.E_Q, 1e-9);
+    const CC::Generic::GenericCC_Wfn cc4 = CC::Generic::SolveCC(so, 4, false);
+    CheckEnergy("CC(4) vs closed-shell CCSDTQ", cc4.E_CC, ccsdtq.E_CC, 1e-9);
+    CheckEnergy("E(RHF) + CC(4) vs FCI", rhf.E_HF + cc4.E_CC,
+                CI::CI(rhf, mints, mol.CalculateVnn()).E_CI(0), 1e-9);
     CheckEnergy("E(FCI)", CI::CI(rhf, mints, mol.CalculateVnn()).E_CI(0),
                 Reference::H2O_FCI, 1e-6);
 
     DFT::KS_Wfn ks =
         DFT::KS_DFT(mol, basis, Quadrature::MolGrid::MEDIUM_RES, nullptr);
     CheckEnergy("E(LDA)", ks.E_KS, Reference::H2O_LDA, 1e-5);
+  }
+
+  fmt::print(fmt::emphasis::bold,
+             "\n--- LiH / STO-3G CCSDTQ and CC(4) (exact for 4 electrons) ---\n");
+  {
+    // A loosely converged RHF: the CC methods must use the Fock matrix of
+    // the final orbitals, not that of the last SCF iteration
+    Molecule mol = Molecule::GenerateLithiumHydrideMolecule();
+    BasisSet basis("sto-3g", mol);
+    Integrals::MolInts mints;
+    const HF::HF_Wfn rhf = HF::RHF(mol, basis, 1e-5, 100, &mints, nullptr);
+    const double fci = CI::CI(rhf, mints, mol.CalculateVnn()).E_CI(0);
+    CheckEnergy("E(RHF) + E(CCSDTQ) vs FCI",
+                rhf.E_HF + CC::RCCSDTQ(rhf, mints).E_CC, fci, 1e-9);
+    CheckEnergy("E(RHF) + CC(4) vs FCI",
+                rhf.E_HF + CC::Generic::CC(rhf, mints, 4, false).E_CC, fci,
+                1e-9);
   }
 
   fmt::print(fmt::emphasis::bold,
@@ -850,6 +906,11 @@ int RunRegressionTests() {
     CheckEnergy("E(CCSD correlation)", ccsd.E_CCSD, Reference::H2O_DZ_CCSD,
                 1e-7);
     CheckEnergy("E(T)", ccsd.E_T, Reference::H2O_DZ_T, 1e-7);
+    const CC::RCCSDT_Wfn ccsdt = CC::RCCSDT_Q(rhf, mints);
+    CheckEnergy("E(CCSDT correlation)", ccsdt.E_CC, Reference::H2O_DZ_CCSDT,
+                1e-8);
+    CheckEnergy("E[Q]", ccsdt.E_Q_Bracket, Reference::H2O_DZ_Q_BRACKET, 1e-9);
+    CheckEnergy("E(Q)", ccsdt.E_Q, Reference::H2O_DZ_Q, 1e-9);
 
     // The grid error is 3e-5 hartrees on the high resolution grid and 8e-6 on
     // the ultrafine grid (PySCF used its level 9 grid)
@@ -871,6 +932,14 @@ int RunRegressionTests() {
     // 1656369 determinants: Davidson with string-driven Hamiltonian products
     CheckEnergy("E(FCI)", CI::CI(rhf, mints, mol.CalculateVnn()).E_CI(0),
                 Reference::H2O_631G_FCI, 1e-8);
+    const CC::RCCSDT_Wfn ccsdt = CC::RCCSDT_Q(rhf, mints);
+    CheckEnergy("E(CCSDT correlation)", ccsdt.E_CC,
+                Reference::H2O_631G_CCSDT, 1e-8);
+    CheckEnergy("E[Q]", ccsdt.E_Q_Bracket, Reference::H2O_631G_Q_BRACKET,
+                1e-9);
+    CheckEnergy("E(Q)", ccsdt.E_Q, Reference::H2O_631G_Q, 1e-9);
+    CheckEnergy("E(CCSDTQ correlation)", CC::RCCSDTQ(rhf, mints).E_CC,
+                Reference::H2O_631G_CCSDTQ, 1e-8);
   }
 
   fmt::print(fmt::emphasis::bold, "\n--- H2 / STO-3G MP2-F12 (cc-pVDZ CABS) ---\n");

@@ -17,6 +17,11 @@ SCESS [method] [molecule] [basis set] [additional options]
     Coupled-Cluster:
         - CCSD   = Coupled Cluster Singles and Doubles
         - CCSD_T = Coupled Cluster Singles and Doubles with perturbative triples
+        - CCSDT   = Coupled Cluster Singles, Doubles and Triples
+        - CCSDT_Q = CCSDT with perturbative quadruples ([Q] and (Q))
+        - CCSDTQ  = Coupled Cluster Singles, Doubles, Triples and Quadruples
+        - CC      = Coupled Cluster to any excitation level (--cc-level n, spin orbitals), with the
+                    perturbative (n+1) correction with --cc-pt
 
     Quantum Monte Carlo (QMC):
         - FCIQMC = Full-CI QMC
@@ -58,6 +63,8 @@ Note!
 --- Additional Options ---
     --CABS = Sets the complementary auxiliary basis set for a F12 theory. Can be set to any of the available basis sets
     --seed = Seeds the random numbers of a QMC method (the result is then the same on any number of threads)
+    --cc-level = The excitation level n of the CC method, e.g. 5 for CCSDTQP
+    --cc-pt = Adds the perturbative CC(n)(n+1) correction to the CC method (CCSD(T) for n = 2, CCSDT(Q) for n = 3)
     --profile = Prints the wall time of each stage of the calculation and the peak memory at the end
     --opt = Optimises the geometry with GDIIS instead of a single-point energy. RHF and UHF use analytic gradients,
             the other methods central finite differences (not QMC)

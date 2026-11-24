@@ -54,6 +54,7 @@ int main(int argc, char *argv[]) {
   if (std::erase(args, "--profile") > 0)
     Profile::SetEnabled(true);
   const bool optimise = std::erase(args, "--opt") > 0;
+  const bool ccPerturbative = std::erase(args, "--cc-pt") > 0;
   const bool preOptimise = std::erase(args, "--preopt") > 0;
   if (args.empty()) {
     PrintHelpDialog();
@@ -113,6 +114,10 @@ int main(int argc, char *argv[]) {
       {"mp2", MethodEnum::MP2},
       {"ccsd", MethodEnum::CCSD},
       {"ccsd_t", MethodEnum::CCSD_T},
+      {"ccsdt", MethodEnum::CCSDT},
+      {"ccsdt_q", MethodEnum::CCSDT_Q},
+      {"ccsdtq", MethodEnum::CCSDTQ},
+      {"cc", MethodEnum::CC_N},
       {"fci", MethodEnum::FCI},
       {"fciqmc", MethodEnum::FCIQMC},
       {"ccqmc", MethodEnum::CCQMC},
@@ -134,7 +139,8 @@ int main(int argc, char *argv[]) {
       {"AgH", MoleculeEnum::AgH},
   };
   std::unordered_set<std::string> allowableAdditionalOps = {
-      "CABS", "seed", "convergence", "nucleus", "ssss", "frozen", "vcut"};
+      "CABS", "seed", "convergence", "nucleus", "ssss", "frozen", "vcut",
+      "cc-level"};
   std::unordered_map<std::string, std::string> options;
 
   fmt::print(fmt::emphasis::bold, "\n\n--- Selected Launch Options ---\n");
@@ -285,6 +291,30 @@ int main(int argc, char *argv[]) {
     }
   }
 
+  Driver::GenericCCOptions ccOptions;
+  ccOptions.perturbative = ccPerturbative;
+  if (selectedMethod == MethodEnum::CC_N) {
+    if (!options.contains("cc-level")) {
+      fmt::print(fg(fmt::color::crimson),
+                 "The CC method needs the excitation level: --cc-level n\n");
+      return 1;
+    }
+    try {
+      ccOptions.level = std::stoi(options.at("cc-level"));
+    } catch (const std::exception &) {
+      ccOptions.level = 0;
+    }
+    if (ccOptions.level < 1) {
+      fmt::print(fg(fmt::color::crimson),
+                 "--cc-level needs a positive integer\n");
+      return 1;
+    }
+  } else if (options.contains("cc-level") || ccPerturbative) {
+    fmt::print(fg(fmt::color::crimson),
+               "--cc-level and --cc-pt only apply to the CC method\n");
+    return 1;
+  }
+
   if (optimise) {
     if (Driver::IsStochastic(selectedMethod)) {
       fmt::print(fg(fmt::color::crimson),
@@ -422,7 +452,7 @@ int main(int argc, char *argv[]) {
     const bool converged =
         Driver::OptimiseGeometry(selectedMethod, selectedBasisSet.c_str(),
                                  cabsBasisSet, mol, moleculeName, convergence,
-                                 dhfOptions, active);
+                                 dhfOptions, active, ccOptions);
     Integrals::LibInt::CloseLibInt();
     if (Profile::IsEnabled())
       fmt::print("\n{}", Profile::Report());
@@ -456,6 +486,17 @@ int main(int argc, char *argv[]) {
     break;
   case MethodEnum::CCSD_T:
     Driver::CCSD_T(selectedBasisSet.c_str(), mol, moleculeName);
+    break;
+  case MethodEnum::CCSDT:
+  case MethodEnum::CCSDT_Q:
+    Driver::CCSDT(selectedBasisSet.c_str(), mol, moleculeName,
+                  selectedMethod == MethodEnum::CCSDT_Q);
+    break;
+  case MethodEnum::CCSDTQ:
+    Driver::CCSDTQ(selectedBasisSet.c_str(), mol, moleculeName);
+    break;
+  case MethodEnum::CC_N:
+    Driver::GenericCC(selectedBasisSet.c_str(), mol, moleculeName, ccOptions);
     break;
   case MethodEnum::FCI:
     Driver::FCI(selectedBasisSet.c_str(), mol, moleculeName);
@@ -523,6 +564,15 @@ void PrintHelpDialog() {
              "        - CCSD   = Coupled Cluster Singles and Doubles\n"
              "        - CCSD_T = Coupled Cluster Singles and Doubles with "
              "perturbative triples\n"
+             "        - CCSDT   = Coupled Cluster Singles, Doubles and Triples\n"
+             "        - CCSDT_Q = CCSDT with perturbative quadruples ([Q] and "
+             "(Q))\n"
+             "        - CCSDTQ  = Coupled Cluster Singles, Doubles, Triples and "
+             "Quadruples\n"
+             "        - CC      = Coupled Cluster to any excitation level "
+             "(--cc-level n, spin orbitals),\n"
+             "                    with the perturbative (n+1) correction with "
+             "--cc-pt\n"
              "\n");
   fmt::print(fg(fmt::color::gold) | fmt::emphasis::bold,
              "    Quantum Monte Carlo (QMC)\n");
