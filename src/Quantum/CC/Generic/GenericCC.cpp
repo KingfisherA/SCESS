@@ -304,6 +304,16 @@ namespace SCESS::CC::Generic {
     }
     //
     //
+    namespace Detail {
+        Blocks MakeBlocks(const MatrixXd &f, const Tensor4 &g, Index nOcc, Index nVirt) {
+            return Generic::MakeBlocks(f, g, nOcc, nVirt);
+        }
+
+        DynamicTensor AmplitudeTensor(Index o, Index v, int k) {
+            return Generic::AmplitudeTensor(o, v, k);
+        }
+    }
+    //
     SpinOrbitalSystem MakeSpinOrbitalSystem(const HF::HF_Wfn &rhfWfn, const Integrals::MolInts &mints) {
         SCESS_PROFILE_SCOPE("CC(n)/Spin-orbital integrals");
         SpinOrbitalSystem system;

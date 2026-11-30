@@ -194,6 +194,43 @@ namespace SCESS::Integrals {
         return mints;
     }
     //
+    //As EvaluateOneElectronMatrix for an operator with nComponents components (e.g. the multipoles, whose first
+    //component is the overlap)
+    template<typename... Params>
+    static std::vector<Eigen::MatrixXd> EvaluateOneElectronMatrices(const libint2::BasisSet &basisSet, Operator op,
+                                                                    const size_t nComponents,
+                                                                    const Params &... params) {
+        std::vector<Eigen::MatrixXd> matrices(nComponents, Eigen::MatrixXd::Zero(basisSet.nbf(), basisSet.nbf()));
+        Engine integralEngine(op, basisSet.max_nprim(), static_cast<int>(basisSet.max_l()), 0,
+                              std::numeric_limits<double>::epsilon(), params...);
+        const auto &shell2bf = basisSet.shell2bf();
+        const auto &results = integralEngine.results();
+
+        for (Eigen::Index s1 = 0; s1 < basisSet.size(); s1++) {
+            const uint32_t n1 = basisSet[s1].size(), bf1 = shell2bf[s1];
+            for (Eigen::Index s2 = s1; s2 < basisSet.size(); s2++) {
+                const uint32_t n2 = basisSet[s2].size(), bf2 = shell2bf[s2];
+                integralEngine.compute(basisSet[s1], basisSet[s2]);
+                for (size_t c = 0; c < nComponents; c++) {
+                    const double *integrals = results[c];
+                    if (integrals == nullptr)
+                        continue;
+                    for (uint32_t f1 = 0, f12 = 0; f1 < n1; f1++)
+                        for (uint32_t f2 = 0; f2 < n2; f2++, f12++)
+                            matrices[c](f1 + bf1, f2 + bf2) = matrices[c](f2 + bf2, f1 + bf1) = integrals[f12];
+                }
+            }
+        }
+        return matrices;
+    }
+    //
+    std::array<Eigen::MatrixXd, 3> LibInt::CalculateDipoleMatrices(const libint2::BasisSet &basisSet,
+                                                                  const Eigen::Vector3d &origin) {
+        const std::array<double, 3> o = {origin.x(), origin.y(), origin.z()};
+        std::vector<Eigen::MatrixXd> m = EvaluateOneElectronMatrices(basisSet, Operator::emultipole1, 4, o);
+        return {std::move(m[1]), std::move(m[2]), std::move(m[3])};
+    }
+    //
     Eigen::MatrixXd LibInt::CalculateOverlapMatrix(const libint2::BasisSet &basisSet) {
         return EvaluateOneElectronMatrix(basisSet, Operator::overlap);
     }

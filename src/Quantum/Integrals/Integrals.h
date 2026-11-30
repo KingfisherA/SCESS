@@ -1,4 +1,5 @@
 #pragma once
+#include<array>
 #include<Eigen/Core>
 #include<unsupported/Eigen/CXX11/Tensor>
 #include<concepts>
@@ -161,6 +162,14 @@ namespace SCESS::Integrals {
     MolInts EvaluateMolecularIntegralsCGF(const BasisSet &basisSet,
                                           const std::vector<Atom> &atoms,
                                           const DH::Thread *thread = nullptr);
+    //
+    //The overlap matrix over the basis functions (without the two-electron integrals)
+    Eigen::MatrixXd OverlapMatrix(const BasisSet &basisSet);
+    //
+    //The x, y and z electric dipole integrals <m|(r - origin)|n> over the basis functions (without the electron
+    //charge). Needs a basis set with libint2 shells (loaded by name); throws otherwise.
+    std::array<Eigen::MatrixXd, 3> DipoleIntegrals(const BasisSet &basisSet,
+                                                   const Eigen::Vector3d &origin = Eigen::Vector3d::Zero());
     //
     //Overlap Integrals
     double Overlap1D(double gamma,

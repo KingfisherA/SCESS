@@ -43,6 +43,17 @@ int RunStructureTests();
 // Every molecule file format against files written by RDKit, and written then
 // read back ("SCESS test io" runs them alone). Returns the number of failures.
 int RunFileFormatTests();
+// The Davidson eigensolvers and the excited state root selection against
+// dense diagonalisation (part of the regression tests; "SCESS test solvers"
+// runs them alone). Returns the number of failures.
+int RunSolverTests();
+// The one-particle densities, natural orbitals, dipole moments, grids and cube
+// files against PySCF ("SCESS test density" runs them alone). Returns the
+// number of failures.
+int RunDensityTests();
+// The excited state methods against PySCF and internal identities ("SCESS
+// test excited" runs them alone). Returns the number of failures.
+int RunExcitedTests();
 //
 //
 } // namespace SCESS::Tests

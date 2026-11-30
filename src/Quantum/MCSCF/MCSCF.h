@@ -1,4 +1,5 @@
 #pragma once
+#include <array>
 #include <cstdint>
 #include <sstream>
 #include <string>
@@ -6,6 +7,8 @@
 #include <vector>
 #include <Eigen/Core>
 #include <unsupported/Eigen/CXX11/Tensor>
+//
+#include "Quantum/Excited/ExcitedStates.h"
 
 //
 //Complete active space methods: CASCI (configuration interaction in an active space of fixed orbitals) and
@@ -199,6 +202,24 @@ namespace SCESS::MCSCF {
     CAS_Wfn RunCAS(bool scf, const Integrals::MolInts &mints, const Molecule &molecule,
                    const StartingOrbitals &start, const CASOptions &options, const DH::Thread *thread = nullptr,
                    std::stringstream *console = nullptr);
+    //
+    //The CASCI states of the multiplicity of wfn on its final orbitals
+    struct CASStateSet {
+        //Total energy of the lowest state
+        double groundEnergy = 0.0;
+        //Its spin-summed density over the inactive and active orbitals of wfn.C
+        Eigen::MatrixXd groundGamma;
+        //The excited states (gammaMO over the inactive and active orbitals of wfn.C)
+        Excited::ExcitedStateSet states;
+    };
+    //
+    //The lowest state and the excited states options asks for, as CASCI roots on the final orbitals of wfn (for
+    //CASSCF the orbitals of its target root or state average), with densities and (given AO dipole integrals)
+    //transition dipoles
+    CASStateSet CASStates(const Integrals::MolInts &mints, const CAS_Wfn &wfn, double Vnn,
+                          const std::array<Eigen::MatrixXd, 3> *dipole, const Excited::ExcitedStateOptions &options,
+                          const CASOptions &casOptions, const DH::Thread *thread = nullptr,
+                          std::stringstream *console = nullptr);
     //
     //The non-redundant rotations (p, q), p > q, of the partition: active-inactive, virtual-inactive and
     //virtual-active, in the order of OrbitalGradient

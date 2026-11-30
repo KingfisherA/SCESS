@@ -2014,6 +2014,9 @@ int RunRegressionTests() {
   // These count their failures separately
   gFailures += RunStructureTests();
   gFailures += RunFileFormatTests();
+  gFailures += RunSolverTests();
+  gFailures += RunDensityTests();
+  gFailures += RunExcitedTests();
 
   if (gFailures == 0)
     fmt::print(fg(fmt::color::green), "\nAll regression tests passed\n");

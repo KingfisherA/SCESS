@@ -1,13 +1,21 @@
 #pragma once
 #include <cstdint>
+#include <map>
+#include <memory>
 #include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
 //
 #include "Quantum/CC/DiracCC.h"
+#include "Quantum/Excited/ExcitedStates.h"
+#include "Quantum/Properties/Density.h"
 #include "Quantum/HF/DHF.h"
 #include "Quantum/MCSCF/MCSCF.h"
 #include "Quantum/Optimise/GDIIS.h"
 
 namespace SCESS {
+    class BasisSet;
     class Molecule;
 }
 
@@ -40,7 +48,13 @@ namespace SCESS::Driver {
         CC_N,
         //Multireference: CI in an active space, and with the orbitals optimised (MCSCF::CASOptions)
         CASCI,
-        CASSCF
+        CASSCF,
+        //Excited states: configuration interaction singles (spin adapted, on RHF)
+        CIS,
+        //Configuration interaction singles and doubles (ground and excited states)
+        CISD,
+        //Equation-of-motion CCSD excited states (spin orbitals)
+        EOM_CCSD
     };
     //
     //The generic coupled cluster method CC(n) (Method::CC_N)
@@ -50,6 +64,59 @@ namespace SCESS::Driver {
         //Add the perturbative CC(n)(n+1) correction
         bool perturbative = false;
     };
+    //
+    //Cube files of a density or its orbitals (--plot)
+    struct PlotOptions {
+        //Any of "density" (total), "diff" (minus the ground state density), "spin" (alpha - beta), "natorbs"
+        //(natural orbitals) and "orbitals" (canonical reference orbitals)
+        std::vector<std::string> kinds;
+        //The state: S0 (the ground state), S1, T1, ...
+        std::string state = "S0";
+        //Grid spacing and padding around the nuclei (bohr)
+        double spacing = 0.2, padding = 4.0;
+        //Where the cube files go
+        std::string directory = ".";
+        //1-based orbitals to plot ("orbitals": canonical MOs, default HOMO-2 to LUMO+2; "natorbs": natural
+        //orbitals, default those with occupations between noWindow and 2 - noWindow, at most 16)
+        std::vector<int> orbitals;
+        double noWindow = 0.02;
+        //
+        [[nodiscard]] bool Any() const { return !kinds.empty(); }
+        [[nodiscard]] bool Wants(std::string_view kind) const;
+    };
+    //
+    //One-particle properties and excited states of the methods that support them
+    struct PropertyOptions {
+        Excited::ExcitedStateOptions excited;
+        PlotOptions plot;
+        //Compute the one-particle densities (natural orbitals, dipole moments); implied by plot
+        bool densities = false;
+        //
+        [[nodiscard]] bool WantsDensities() const { return densities || plot.Any() || excited.densities; }
+    };
+    //
+    //What a driver computed, for the properties and plots
+    struct Outcome {
+        std::shared_ptr<const BasisSet> basis;
+        //AO overlap
+        Eigen::MatrixXd S;
+        //The reference's canonical orbitals (AO x MO), their energies and occupations (spin-summed)
+        Eigen::MatrixXd C;
+        Eigen::VectorXd orbitalEnergies, occupations;
+        //One-particle densities by state label in upper case: "S0" is the ground state, then "S1", "T1", ...
+        std::map<std::string, Properties::OneParticleDensity> densities;
+        std::optional<Excited::ExcitedStateSet> states;
+    };
+    //
+    //Whether the method can compute one-particle densities (and so natural orbitals and plots)
+    bool SupportsDensity(Method method);
+    //Whether the method computes excited states (--nroots, --emax, --spin)
+    bool IsExcitedStateMethod(Method method);
+    //
+    //Prints the dipole moments and natural occupations of the densities (when asked for) and writes the cube files
+    //of plot, named stem_<state>_<kind>.cube. Returns false (after printing why) if a plot could not be made.
+    bool ReportProperties(const Outcome &outcome, const Molecule &mol, const PropertyOptions &options,
+                          std::string_view stem);
     //
     bool IsDiracCoulomb(Method method);
     //CASCI or CASSCF
@@ -81,11 +148,14 @@ namespace SCESS::Driver {
     // -- Self-consistent field theories --
 
     //Kohn-Sham Density Functional Theory driver
-    void DFT(const char *basisSetName, const Molecule& mol, const char *moleculeName = nullptr);
+    Outcome DFT(const char *basisSetName, const Molecule& mol, const char *moleculeName = nullptr,
+                const PropertyOptions &properties = {});
     //Restricted Hartree-Fock driver
-    void RHF(const char *basisSetName, const Molecule& mol, const char *moleculeName = nullptr);
+    Outcome RHF(const char *basisSetName, const Molecule& mol, const char *moleculeName = nullptr,
+                const PropertyOptions &properties = {});
     //Unrestricted Hartree-Fock driver
-    void UHF(const char *basisSetName, const Molecule& mol, const char *moleculeName = nullptr);
+    Outcome UHF(const char *basisSetName, const Molecule& mol, const char *moleculeName = nullptr,
+                const PropertyOptions &properties = {});
     //Four component Dirac-Hartree-Fock (Dirac-Coulomb) driver
     void DHF(const char *basisSetName, const Molecule& mol, const char *moleculeName = nullptr,
              const HF::DHFOptions &options = {});
@@ -98,16 +168,27 @@ namespace SCESS::Driver {
     // -- Moller-Plesset perturbation theory --
 
     //Closed-Shell Moller-Plesset second order driver
-    void MP2(const char *basisSetName, const Molecule& mol, const char *moleculeName = nullptr);
+    Outcome MP2(const char *basisSetName, const Molecule& mol, const char *moleculeName = nullptr,
+                const PropertyOptions &properties = {});
 
 
     //-- Configuration interaction theories --
 
-    //Full Configuration Interaction Driver
-    void FCI(const char *basisSetName, const Molecule& mol, const char *moleculeName = nullptr);
+    //Configuration interaction singles driver: singlet and/or triplet excited states of RHF
+    Outcome CIS(const char *basisSetName, const Molecule &mol, const char *moleculeName,
+                const PropertyOptions &properties);
+    //Configuration interaction singles and doubles driver: the ground state, and excited states when properties
+    //asks for some
+    Outcome CISD(const char *basisSetName, const Molecule &mol, const char *moleculeName,
+                 const PropertyOptions &properties = {});
+
+    //Full Configuration Interaction Driver (with excited states when properties asks for some)
+    Outcome FCI(const char *basisSetName, const Molecule& mol, const char *moleculeName = nullptr,
+                const PropertyOptions &properties = {});
     //CASCI and CASSCF driver (method is one of these), for the charge and multiplicity of mol
-    void CAS(Method method, const char *basisSetName, const Molecule &mol, const char *moleculeName,
-             const MCSCF::CASOptions &options);
+    //With excited states (properties.excited), the CASCI roots of the multiplicity on the final orbitals
+    Outcome CAS(Method method, const char *basisSetName, const Molecule &mol, const char *moleculeName,
+                const MCSCF::CASOptions &options, const PropertyOptions &properties = {});
     //Full Configuration Interaction Quantum Monte Carlo driver
     void FCIQMC(const char *basisSetName, const Molecule& mol, const char *moleculeName = nullptr,
                 std::optional<uint64_t> seed = std::nullopt);
@@ -115,8 +196,13 @@ namespace SCESS::Driver {
 
     // -- Coupled Cluster Theories --
 
-    //Coupled-cluster singles and doubles driver
-    void CCSD(const char *basisSetName, const Molecule& mol, const char *moleculeName = nullptr);
+    //Coupled-cluster singles and doubles driver (with the Lambda equations for its unrelaxed density when properties
+    //asks for densities)
+    Outcome CCSD(const char *basisSetName, const Molecule& mol, const char *moleculeName = nullptr,
+                 const PropertyOptions &properties = {});
+    //EOM-EE-CCSD driver: CCSD and its singlet and/or triplet excited states
+    Outcome EOM_CCSD(const char *basisSetName, const Molecule &mol, const char *moleculeName,
+                     const PropertyOptions &properties);
     //Coupled cluster singles and doubles with perturbative triples driver
     void CCSD_T(const char *basisSetName, const Molecule& mol, const char *moleculeName = nullptr);
     //Closed-shell coupled cluster singles, doubles and triples driver, with the [Q] and (Q) corrections if

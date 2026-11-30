@@ -1,4 +1,6 @@
 #include <boost/algorithm/string/case_conv.hpp>
+#include <boost/algorithm/string/classification.hpp>
+#include <boost/algorithm/string/split.hpp>
 #include <fmt/color.h>
 #include <fmt/format.h>
 #include <cmath>
@@ -82,6 +84,11 @@ int main(int argc, char *argv[]) {
       const int failures = Tests::RunStructureTests();
       return failures == 0 ? 0 : 1;
     }
+    // "test solvers" runs only the eigensolver tests
+    if (args.size() > 1 && boost::algorithm::iequals(args[1], "solvers")) {
+      const int failures = Tests::RunSolverTests();
+      return failures == 0 ? 0 : 1;
+    }
     // "test io" runs only the molecule file format tests
     if (args.size() > 1 && boost::algorithm::iequals(args[1], "io")) {
       const int failures = Tests::RunFileFormatTests();
@@ -91,6 +98,18 @@ int main(int argc, char *argv[]) {
     // "test qed" runs only the DHF QED tests
     if (args.size() > 1 && boost::algorithm::iequals(args[1], "qed")) {
       const int failures = Tests::RunQEDTests();
+      Integrals::LibInt::CloseLibInt();
+      return failures == 0 ? 0 : 1;
+    }
+    // "test density" runs only the density, grid and cube tests
+    if (args.size() > 1 && boost::algorithm::iequals(args[1], "density")) {
+      const int failures = Tests::RunDensityTests();
+      Integrals::LibInt::CloseLibInt();
+      return failures == 0 ? 0 : 1;
+    }
+    // "test excited" runs only the excited state tests
+    if (args.size() > 1 && boost::algorithm::iequals(args[1], "excited")) {
+      const int failures = Tests::RunExcitedTests();
       Integrals::LibInt::CloseLibInt();
       return failures == 0 ? 0 : 1;
     }
@@ -194,6 +213,10 @@ int main(int argc, char *argv[]) {
       {"fci", MethodEnum::FCI},
       {"casci", MethodEnum::CASCI},
       {"casscf", MethodEnum::CASSCF},
+      {"cis", MethodEnum::CIS},
+      {"cisd", MethodEnum::CISD},
+      {"eom_ccsd", MethodEnum::EOM_CCSD},
+      {"eom-ccsd", MethodEnum::EOM_CCSD},
       {"fciqmc", MethodEnum::FCIQMC},
       {"ccqmc", MethodEnum::CCQMC},
       {"mp2_f12_fixed", MethodEnum::MP2_F12_Fixed},
@@ -217,7 +240,8 @@ int main(int argc, char *argv[]) {
       "CABS", "seed", "convergence", "nucleus", "ssss", "qed-vp", "qed-se",
       "qed-relax", "frozen", "vcut",
       "cc-level", "cas", "active", "root", "mcscf-conv", "charge",
-      "multiplicity"};
+      "multiplicity", "nroots", "emax", "spin", "plot", "state",
+      "grid-spacing", "grid-padding", "orbitals", "cube-dir", "properties"};
   std::unordered_map<std::string, std::string> options;
 
   fmt::print(fmt::emphasis::bold, "\n\n--- Selected Launch Options ---\n");
@@ -520,7 +544,112 @@ int main(int argc, char *argv[]) {
     return 1;
   }
 
+  // Excited states and one-particle properties
+  Driver::PropertyOptions properties;
+  try {
+    const bool excitedOptions = options.contains("nroots") ||
+                                options.contains("emax") ||
+                                options.contains("spin");
+    if (excitedOptions && !Driver::IsExcitedStateMethod(selectedMethod))
+      throw std::invalid_argument(
+          "--nroots, --emax and --spin only apply to the excited state "
+          "methods (CIS, CISD, FCI, CASCI, CASSCF and EOM_CCSD)");
+    if (options.contains("nroots")) {
+      properties.excited.nRoots = std::stoi(options.at("nroots"));
+      if (properties.excited.nRoots < 1)
+        throw std::invalid_argument("--nroots needs a positive integer");
+    }
+    if (options.contains("emax")) {
+      properties.excited.emax_eV = std::stod(options.at("emax"));
+      if (!(*properties.excited.emax_eV > 0.0))
+        throw std::invalid_argument("--emax needs a positive energy in eV");
+    }
+    if (options.contains("spin")) {
+      if (Driver::IsMCSCF(selectedMethod))
+        throw std::invalid_argument(
+            "The CASCI and CASSCF states have the multiplicity of the "
+            "molecule (--multiplicity); --spin does not apply");
+      const auto spin = Excited::ParseSpin(options.at("spin"));
+      if (!spin)
+        throw std::invalid_argument(
+            "--spin must be singlet, triplet or both");
+      properties.excited.spin = *spin;
+    }
+
+    const bool plotOptions =
+        options.contains("plot") || options.contains("state") ||
+        options.contains("grid-spacing") || options.contains("grid-padding") ||
+        options.contains("orbitals") || options.contains("cube-dir") ||
+        options.contains("properties");
+    if (plotOptions && !Driver::SupportsDensity(selectedMethod))
+      throw std::invalid_argument(fmt::format(
+          "{} does not compute one-particle densities: --properties, --plot, "
+          "--state, --grid-spacing, --grid-padding, --orbitals and --cube-dir "
+          "do not apply",
+          methodStr));
+    if (options.contains("properties")) {
+      std::string value = options.at("properties");
+      boost::algorithm::to_lower(value);
+      if (value != "on" && value != "off")
+        throw std::invalid_argument("--properties must be on or off");
+      properties.densities = value == "on";
+    }
+    if (options.contains("plot")) {
+      std::vector<std::string> kinds;
+      std::string list = options.at("plot");
+      boost::algorithm::to_lower(list);
+      boost::algorithm::split(kinds, list, boost::algorithm::is_any_of(","));
+      for (const std::string &kind : kinds) {
+        if (kind != "density" && kind != "diff" && kind != "spin" &&
+            kind != "natorbs" && kind != "orbitals")
+          throw std::invalid_argument(fmt::format(
+              "--plot takes a comma separated list of density, diff, spin, "
+              "natorbs and orbitals (not {})",
+              kind));
+        properties.plot.kinds.push_back(kind);
+      }
+    }
+    if (options.contains("state"))
+      properties.plot.state = options.at("state");
+    if (options.contains("grid-spacing")) {
+      properties.plot.spacing = std::stod(options.at("grid-spacing"));
+      if (!(properties.plot.spacing > 0.0))
+        throw std::invalid_argument("--grid-spacing must be positive (bohr)");
+    }
+    if (options.contains("grid-padding")) {
+      properties.plot.padding = std::stod(options.at("grid-padding"));
+      if (!(properties.plot.padding >= 0.0))
+        throw std::invalid_argument(
+            "--grid-padding must not be negative (bohr)");
+    }
+    if (options.contains("orbitals"))
+      // 0-based from the parser, 1-based in the plot options
+      for (const int k : MCSCF::ParseOrbitalList(options.at("orbitals")))
+        properties.plot.orbitals.push_back(k + 1);
+    if (options.contains("cube-dir"))
+      properties.plot.directory = options.at("cube-dir");
+    if (optimise && (excitedOptions || plotOptions))
+      throw std::invalid_argument(
+          "--opt cannot be combined with excited states or properties");
+  } catch (const std::invalid_argument &e) {
+    fmt::print(fg(fmt::color::crimson), "{}\n", e.what());
+    return 1;
+  } catch (const std::exception &) {
+    fmt::print(fg(fmt::color::crimson),
+               "--nroots needs an integer, --emax, --grid-spacing and "
+               "--grid-padding numbers, and --orbitals a list such as "
+               "4,5,7\n");
+    return 1;
+  }
+
   if (optimise) {
+    if (selectedMethod == MethodEnum::CIS ||
+        selectedMethod == MethodEnum::EOM_CCSD) {
+      fmt::print(fg(fmt::color::crimson),
+                 "--opt needs a ground state energy; CIS and EOM_CCSD give "
+                 "excited states (optimise with CCSD)\n");
+      return 1;
+    }
     if (Driver::IsStochastic(selectedMethod)) {
       fmt::print(fg(fmt::color::crimson),
                  "--opt needs a deterministic method; the QMC energies are "
@@ -696,12 +825,16 @@ int main(int argc, char *argv[]) {
     return converged ? 0 : 1;
   }
 
+  // What the method computed, for the properties and plots
+  std::optional<Driver::Outcome> outcome;
   switch (selectedMethod) {
   case MethodEnum::RHF:
-    Driver::RHF(selectedBasisSet.c_str(), mol, moleculeName);
+    outcome = Driver::RHF(selectedBasisSet.c_str(), mol, moleculeName,
+                          properties);
     break;
   case MethodEnum::UHF:
-    Driver::UHF(selectedBasisSet.c_str(), mol, moleculeName);
+    outcome = Driver::UHF(selectedBasisSet.c_str(), mol, moleculeName,
+                          properties);
     break;
   case MethodEnum::DHF:
     Driver::DHF(selectedBasisSet.c_str(), mol, moleculeName, dhfOptions);
@@ -713,13 +846,20 @@ int main(int argc, char *argv[]) {
                                    moleculeName, dhfOptions, active);
     break;
   case MethodEnum::DFT:
-    Driver::DFT(selectedBasisSet.c_str(), mol, moleculeName);
+    outcome = Driver::DFT(selectedBasisSet.c_str(), mol, moleculeName,
+                          properties);
     break;
   case MethodEnum::MP2:
-    Driver::MP2(selectedBasisSet.c_str(), mol, moleculeName);
+    outcome = Driver::MP2(selectedBasisSet.c_str(), mol, moleculeName,
+                          properties);
     break;
   case MethodEnum::CCSD:
-    Driver::CCSD(selectedBasisSet.c_str(), mol, moleculeName);
+    outcome = Driver::CCSD(selectedBasisSet.c_str(), mol, moleculeName,
+                           properties);
+    break;
+  case MethodEnum::EOM_CCSD:
+    outcome = Driver::EOM_CCSD(selectedBasisSet.c_str(), mol, moleculeName,
+                               properties);
     break;
   case MethodEnum::CCSD_T:
     Driver::CCSD_T(selectedBasisSet.c_str(), mol, moleculeName);
@@ -736,12 +876,21 @@ int main(int argc, char *argv[]) {
     Driver::GenericCC(selectedBasisSet.c_str(), mol, moleculeName, ccOptions);
     break;
   case MethodEnum::FCI:
-    Driver::FCI(selectedBasisSet.c_str(), mol, moleculeName);
+    outcome = Driver::FCI(selectedBasisSet.c_str(), mol, moleculeName,
+                          properties);
+    break;
+  case MethodEnum::CIS:
+    outcome = Driver::CIS(selectedBasisSet.c_str(), mol, moleculeName,
+                          properties);
+    break;
+  case MethodEnum::CISD:
+    outcome = Driver::CISD(selectedBasisSet.c_str(), mol, moleculeName,
+                           properties);
     break;
   case MethodEnum::CASCI:
   case MethodEnum::CASSCF:
-    Driver::CAS(selectedMethod, selectedBasisSet.c_str(), mol, moleculeName,
-                casOptions);
+    outcome = Driver::CAS(selectedMethod, selectedBasisSet.c_str(), mol,
+                          moleculeName, casOptions, properties);
     break;
   case MethodEnum::FCIQMC:
     Driver::FCIQMC(selectedBasisSet.c_str(), mol, moleculeName, seed);
@@ -765,6 +914,15 @@ int main(int argc, char *argv[]) {
     Driver::CCSD_QMC_MP2_F12(selectedBasisSet.c_str(), cabsBasisSet, mol,
                              moleculeName, seed);
     break;
+  }
+  if (outcome) {
+    // Cube files are named after the molecule and method
+    std::string stem = selectedMol == MoleculeEnum::XYZ ? xyzName : moleculeStr;
+    stem += "_" + methodStr;
+    if (!Driver::ReportProperties(*outcome, mol, properties, stem)) {
+      Integrals::LibInt::CloseLibInt();
+      return 1;
+    }
   }
   } catch (const std::exception &e) {
     fmt::print(fg(fmt::color::crimson), "The calculation failed: {}\n",
@@ -805,6 +963,10 @@ void PrintHelpDialog() {
              "    Configuration Interaction\n");
   fmt::print(""
              "        - FCI = Full Configuration Interaction\n"
+             "        - CIS = Configuration Interaction Singles: excited "
+             "states of RHF (--nroots, --emax, --spin)\n"
+             "        - CISD = Configuration Interaction Singles and Doubles "
+             "(ground and excited states)\n"
              "\n");
   fmt::print(fg(fmt::color::deep_sky_blue) | fmt::emphasis::bold,
              "    Multireference (complete active space)\n");
@@ -819,6 +981,8 @@ void PrintHelpDialog() {
              "    Coupled-Cluster\n");
   fmt::print(""
              "        - CCSD   = Coupled Cluster Singles and Doubles\n"
+             "        - EOM_CCSD = Equation-of-motion CCSD excited states "
+             "(spin orbitals; --nroots, --emax, --spin)\n"
              "        - CCSD_T = Coupled Cluster Singles and Doubles with "
              "perturbative triples\n"
              "        - CCSDT   = Coupled Cluster Singles, Doubles and Triples\n"
@@ -978,6 +1142,29 @@ void PrintHelpDialog() {
              "by symmetry) instead of\n"
              "                     following the negative orbital Hessian "
              "curvature down to a minimum\n"
+             "    --nroots = Excited state methods: the number of excited "
+             "states of each spin\n"
+             "    --emax = Excited state methods: every state up to this "
+             "excitation energy (eV); with --nroots,\n"
+             "             the lowest --nroots states below it\n"
+             "    --spin = Excited state methods: singlet (default), triplet "
+             "or both\n"
+             "    --properties = on: one-particle densities, dipole moments "
+             "and natural occupations\n"
+             "    --plot = Cube files, a comma separated list of density, "
+             "diff (minus the ground state),\n"
+             "             spin (alpha - beta), natorbs (natural orbitals) and "
+             "orbitals (canonical); implies --properties on\n"
+             "    --state = The state to plot: S0 (the ground state, default), "
+             "S1, T1, ...\n"
+             "    --orbitals = The 1-based orbitals to plot, e.g. 4,5,6 "
+             "(default: HOMO-2 to LUMO+2, or the\n"
+             "                 fractionally occupied natural orbitals)\n"
+             "    --grid-spacing = Cube grid spacing in bohr (default 0.2)\n"
+             "    --grid-padding = Cube grid padding around the nuclei in bohr "
+             "(default 4)\n"
+             "    --cube-dir = Directory for the cube files (default the "
+             "current directory)\n"
              "\n");
 }
 //

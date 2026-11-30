@@ -52,6 +52,27 @@ MolInts EvaluateMolecularIntegrals(const BasisSet &basisSet,
   return mints;
 }
 //
+Eigen::MatrixXd OverlapMatrix(const BasisSet &basisSet) {
+  if (basisSet.HasShells())
+    return LibInt::CalculateOverlapMatrix(
+        libint2::BasisSet(basisSet.GetShells()));
+  const auto n = (Eigen::Index)basisSet.GetNoCGFs();
+  Eigen::MatrixXd S(n, n);
+  for (Eigen::Index i = 0; i < n; i++)
+    for (Eigen::Index j = 0; j <= i; j++)
+      S(i, j) = S(j, i) = OverlapCGF(basisSet.Get(i), basisSet.Get(j));
+  return S;
+}
+
+std::array<Eigen::MatrixXd, 3> DipoleIntegrals(const BasisSet &basisSet,
+                                               const Eigen::Vector3d &origin) {
+  if (!basisSet.HasShells())
+    throw std::runtime_error(
+        "Dipole integrals need a basis set loaded by name (libint2 shells)");
+  return LibInt::CalculateDipoleMatrices(
+      libint2::BasisSet(basisSet.GetShells()), origin);
+}
+
 MolInts EvaluateMolecularIntegralsCGF(const BasisSet &basisSet,
                                       const std::vector<Atom> &atoms,
                                       const DH::Thread *thread) {

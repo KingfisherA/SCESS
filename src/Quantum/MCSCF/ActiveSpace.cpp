@@ -11,6 +11,7 @@
 #include "Quantum/Integrals/Integrals.h"
 #include "Quantum/Integrals/IntegralTransforms.h"
 #include "Quantum/Molecule.h"
+#include "Quantum/Properties/Density.h"
 #include "Tensor/TensorOperations.h"
 #include "Tensor/TensorSlice.h"
 
@@ -191,15 +192,10 @@ namespace SCESS::MCSCF {
         //D = D_alpha + D_beta; S D S c = n S c gives the natural orbitals c (S-orthonormal) and occupations n
         const MatrixXd D = uhf.C_Alpha.leftCols((Index) nAlpha) * uhf.C_Alpha.leftCols((Index) nAlpha).transpose() +
                            uhf.C_Beta.leftCols((Index) nBeta) * uhf.C_Beta.leftCols((Index) nBeta).transpose();
-        const MatrixXd &S = mints.S;
-        const GeneralizedSelfAdjointEigenSolver<MatrixXd> solver(S * D * S, S);
-        const Index n = S.rows();
-        MatrixXd natural(n, n);
-        VectorXd occupations(n);
-        for (Index k = 0; k < n; k++) {
-            natural.col(k) = solver.eigenvectors().col(n - 1 - k);
-            occupations(k) = solver.eigenvalues()(n - 1 - k);
-        }
+        const Properties::NaturalOrbitals no = Properties::MakeNaturalOrbitals(D, mints.S);
+        const MatrixXd &natural = no.C;
+        const VectorXd &occupations = no.occupations;
+        const Index n = mints.S.rows();
         if (console) {
             *console << "UHF natural occupations (fractional):";
             for (Index k = 0; k < n; k++)

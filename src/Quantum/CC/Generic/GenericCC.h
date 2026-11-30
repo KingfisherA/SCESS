@@ -54,6 +54,15 @@ namespace SCESS::CC::Generic {
     //
     SpinOrbitalSystem MakeSpinOrbitalSystem(const HF::HF_Wfn &rhfWfn, const Integrals::MolInts &mints);
     //
+    //Building blocks of the generated equations, for methods built on them (EOM-CC, the Lambda equations)
+    namespace Detail {
+        //The blocks of the normal-ordered Hamiltonian indexed by HamiltonianBlock::Id(), in its slot layout
+        using Blocks = std::vector<DynamicTensor>;
+        Blocks MakeBlocks(const Eigen::MatrixXd &f, const Eigen::Tensor<double, 4> &g, Index nOcc, Index nVirt);
+        //An amplitude or residual tensor of rank k: (o^k, v^k)
+        DynamicTensor AmplitudeTensor(Index o, Index v, int k);
+    }
+    //
     struct GenericCC_Wfn {
         //The excitation level solved for (the requested one capped at the numbers of occupied and virtual spin
         //orbitals, beyond which CC(n) is full CI)

@@ -150,6 +150,18 @@ namespace SCESS::HF {
                                  const DH::Thread *thread = nullptr,
                                  std::stringstream *console = nullptr);
     //
+    //The MP2 correlation energy and the unrelaxed spin-summed one-particle density over the MOs (the occupied and
+    //virtual blocks from the first order amplitudes; no orbital relaxation, so the occupied-virtual block is zero)
+    struct MP2_Density {
+        double E_MP2 = 0.0;
+        Eigen::MatrixXd gammaMO;
+    };
+    //
+    MP2_Density MP2_RHF_UnrelaxedDensity(const HF_Wfn &wfn,
+                                         const TEITensor &aoERI,
+                                         const DH::Thread *thread = nullptr,
+                                         std::stringstream *console = nullptr);
+    //
     /**
      * Compute the closed-shell restricted HF Moller-Plesset Order 2 correction energy
      * @param result Result from a RHF computation

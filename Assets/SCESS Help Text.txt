@@ -13,6 +13,8 @@ SCESS [method] [molecule] [basis set] [additional options]
 
     Configuration Interaction:
         - FCI = Full Configuration Interaction
+        - CIS = Configuration Interaction Singles: excited states of RHF (--nroots, --emax, --spin)
+        - CISD = Configuration Interaction Singles and Doubles (ground and excited states)
 
     Multireference (complete active space):
         - CASCI  = CI in an active space (--cas electrons,orbitals) of RHF orbitals (UHF natural orbitals for
@@ -21,6 +23,7 @@ SCESS [method] [molecule] [basis set] [additional options]
 
     Coupled-Cluster:
         - CCSD   = Coupled Cluster Singles and Doubles
+        - EOM_CCSD = Equation-of-motion CCSD excited states (spin orbitals; --nroots, --emax, --spin)
         - CCSD_T = Coupled Cluster Singles and Doubles with perturbative triples
         - CCSDT   = Coupled Cluster Singles, Doubles and Triples
         - CCSDT_Q = CCSDT with perturbative quadruples ([Q] and (Q))
@@ -90,3 +93,16 @@ Note!
     --mcscf-conv = CASSCF energy convergence (default 1e-8; the orbital gradient to 0.1 sqrt of it)
     --no-stability = CASSCF stops at a saddle point (e.g. kept by symmetry) instead of following the negative
                      orbital Hessian curvature down to a minimum
+    --nroots = Excited state methods: the number of excited states of each spin
+    --emax = Excited state methods: every state up to this excitation energy (eV); with --nroots, the lowest
+             --nroots states below it
+    --spin = Excited state methods: singlet (default), triplet or both
+    --properties = on: one-particle densities, dipole moments and natural occupations
+    --plot = Cube files, a comma separated list of density, diff (minus the ground state), spin (alpha - beta),
+             natorbs (natural orbitals) and orbitals (canonical); implies --properties on
+    --state = The state to plot: S0 (the ground state, default), S1, T1, ...
+    --orbitals = The 1-based orbitals to plot, e.g. 4,5,6 (default: HOMO-2 to LUMO+2, or the fractionally
+                 occupied natural orbitals)
+    --grid-spacing = Cube grid spacing in bohr (default 0.2)
+    --grid-padding = Cube grid padding around the nuclei in bohr (default 4)
+    --cube-dir = Directory for the cube files (default the current directory)

@@ -12,7 +12,9 @@
 #include "Quantum/DFT/DFT.h"
 #include "Quantum/HF/HF.h"
 #include "Quantum/CC/CC.h"
+#include "Quantum/CC/EOM_CCSD.h"
 #include "Quantum/CC/Generic/GenericCC.h"
+#include "Quantum/CI/CIStates.h"
 #include "Quantum/F12/F12.h"
 #include "Quantum/F12_QMC/F12_QMC.h"
 //
@@ -31,15 +33,16 @@ namespace SCESS::Driver {
 #pragma region Self-Consistent field theories
     //
     //
-    void DFT(const char *basisSetName, const Molecule &mol, const char *moleculeName) {
+    Outcome DFT(const char *basisSetName, const Molecule &mol, const char *moleculeName,
+                const PropertyOptions &properties) {
         fmt::print(fmt::emphasis::bold, "--- Performing Kohn-Sham DFT calculation on {} ---\n",
                    moleculeName ? moleculeName : "unknown");
 
-        BasisSet basisSet(basisSetName, mol);
+        auto basisSet = std::make_shared<BasisSet>(basisSetName, mol);
 
         std::stringstream console;
         DFT::KS_Wfn ksWfn = DFT::KS_DFT(mol,
-                                        basisSet,
+                                        *basisSet,
                                         Quadrature::MolGrid::MEDIUM_RES,
                                         nullptr,
                                         &console);
@@ -50,38 +53,78 @@ namespace SCESS::Driver {
         fmt::print("    Exchange Functional = Slater-X\n");
         fmt::print("  Molecule = {}\n", moleculeName ? moleculeName : "unknown");
         fmt::print("  E(DFT) = {} hartrees\n", ksWfn.E_KS);
+
+        Outcome outcome;
+        outcome.basis = basisSet;
+        outcome.C = ksWfn.C;
+        outcome.orbitalEnergies = ksWfn.Ep;
+        outcome.occupations = ksWfn.Occ.cast<double>();
+        if (properties.WantsDensities()) {
+            outcome.S = Integrals::OverlapMatrix(*basisSet);
+            outcome.densities.emplace("S0", Properties::FromKS(ksWfn, outcome.S));
+        }
+        return outcome;
     }
     //
-    void RHF(const char *basisSetName, const Molecule &mol, const char *moleculeName) {
+    namespace {
+        //The reference orbitals of an RHF or UHF wavefunction (spin-summed occupations; UHF: the alpha orbitals)
+        void SetReferenceOrbitals(Outcome &outcome, const HF::HF_Wfn &hf) {
+            outcome.C = hf.C_Alpha;
+            outcome.orbitalEnergies = hf.Ep_Alpha;
+            outcome.occupations = (hf.Occ_Alpha + hf.Occ_Beta).cast<double>();
+        }
+    }
+    //
+    Outcome RHF(const char *basisSetName, const Molecule &mol, const char *moleculeName,
+                const PropertyOptions &properties) {
         fmt::print(fmt::emphasis::bold, "--- Performing RHF calculation on {} ---\n",
                    moleculeName ? moleculeName : "unknown");
 
-        BasisSet basisSet(basisSetName, mol);
+        auto basisSet = std::make_shared<BasisSet>(basisSetName, mol);
 
         std::stringstream console;
-        HF::HF_Wfn rhfWfn = HF::RHF(mol, basisSet, 1E-8, 100,
-                                    nullptr, nullptr, &console);
+        Integrals::MolInts mints;
+        HF::HF_Wfn rhfWfn = HF::RHF(mol, *basisSet, 1E-8, 100,
+                                    &mints, nullptr, &console);
         fmt::print("{}\n", console.str());
 
         fmt::print("\n\n--- Restricted Hartree-Fock Single Point Energy ---\n");
         fmt::print("  Molecule = {}\n", moleculeName ? moleculeName : "unknown");
         fmt::print("  E(RHF) = {} hartrees\n", rhfWfn.E_HF);
+
+        Outcome outcome;
+        outcome.basis = basisSet;
+        outcome.S = mints.S;
+        SetReferenceOrbitals(outcome, rhfWfn);
+        if (properties.WantsDensities())
+            outcome.densities.emplace("S0", Properties::FromRHF(rhfWfn, mints.S));
+        return outcome;
     }
     //
-    void UHF(const char *basisSetName, const Molecule &mol, const char *moleculeName) {
+    Outcome UHF(const char *basisSetName, const Molecule &mol, const char *moleculeName,
+                const PropertyOptions &properties) {
         fmt::print(fmt::emphasis::bold, "--- Performing UHF calculation on {} ---\n",
                    moleculeName ? moleculeName : "unknown");
 
-        BasisSet basisSet(basisSetName, mol);
+        auto basisSet = std::make_shared<BasisSet>(basisSetName, mol);
 
         std::stringstream console;
-        HF::HF_Wfn uhfWfn = HF::UHF(mol, basisSet, 1E-8, 100,
-                                    nullptr, nullptr, &console);
+        Integrals::MolInts mints;
+        HF::HF_Wfn uhfWfn = HF::UHF(mol, *basisSet, 1E-8, 100,
+                                    &mints, nullptr, &console);
         fmt::print("{}\n", console.str());
 
         fmt::print("\n\n--- Unrestricted Hartree-Fock Single Point Energy ---\n");
         fmt::print("  Molecule = {}\n", moleculeName ? moleculeName : "unknown");
         fmt::print("  E(UHF) = {} hartrees\n", uhfWfn.E_HF);
+
+        Outcome outcome;
+        outcome.basis = basisSet;
+        outcome.S = mints.S;
+        SetReferenceOrbitals(outcome, uhfWfn);
+        if (properties.WantsDensities())
+            outcome.densities.emplace("S0", Properties::FromUHF(uhfWfn, mints.S));
+        return outcome;
     }
     //
     namespace {
@@ -213,20 +256,33 @@ namespace SCESS::Driver {
 #pragma region Moller Plesset Perturbation Theory
     //
     //
-    void MP2(const char *basisSetName, const Molecule &mol, const char *moleculeName) {
+    Outcome MP2(const char *basisSetName, const Molecule &mol, const char *moleculeName,
+                const PropertyOptions &properties) {
         fmt::print(fmt::emphasis::bold, "--- Performing MP2 calculation on {} ---\n",
                    moleculeName ? moleculeName : "unknown");
 
-        BasisSet basisSet(basisSetName, mol);
+        auto basisSet = std::make_shared<BasisSet>(basisSetName, mol);
 
         std::stringstream console;
         Integrals::MolInts mints;
-        HF::HF_Wfn rhfWfn = HF::RHF(mol, basisSet, 1E-8, 100,
+        HF::HF_Wfn rhfWfn = HF::RHF(mol, *basisSet, 1E-8, 100,
                                     &mints, nullptr, &console);
         fmt::print("{}\n", console.str());
         console.str("");
 
-        double E_MP2 = HF::MP2_RHF_ClosedShellAO(rhfWfn, mints.eri, nullptr, &console);
+        Outcome outcome;
+        outcome.basis = basisSet;
+        outcome.S = mints.S;
+        SetReferenceOrbitals(outcome, rhfWfn);
+
+        double E_MP2 = 0.0;
+        if (properties.WantsDensities()) {
+            const HF::MP2_Density density = HF::MP2_RHF_UnrelaxedDensity(rhfWfn, mints.eri, nullptr, &console);
+            E_MP2 = density.E_MP2;
+            outcome.densities.emplace("S0", Properties::FromMO("MP2 (unrelaxed)", density.gammaMO,
+                                                               rhfWfn.C_Alpha, mints.S));
+        } else
+            E_MP2 = HF::MP2_RHF_ClosedShellAO(rhfWfn, mints.eri, nullptr, &console);
         fmt::print("{}\n", console.str());
 
         fmt::print("\n\n--- Moller-Plesset Second Order Single Point Energy ---\n");
@@ -234,6 +290,7 @@ namespace SCESS::Driver {
         fmt::print("  E(RHF) = {} hartrees\n", rhfWfn.E_HF);
         fmt::print("  E(MP2) = {} hartrees\n", E_MP2);
         fmt::print("  E(Total) = {} hartrees\n", rhfWfn.E_HF + E_MP2);
+        return outcome;
     }
     //
     //
@@ -243,18 +300,56 @@ namespace SCESS::Driver {
 #pragma region Configuration Interaction
     //
     //
-    void FCI(const char *basisSetName, const Molecule &mol, const char *moleculeName) {
+    Outcome FCI(const char *basisSetName, const Molecule &mol, const char *moleculeName,
+                const PropertyOptions &properties) {
         fmt::print(fmt::emphasis::bold, "--- Performing FCI calculation on {} ---\n",
                    moleculeName ? moleculeName : "unknown");
 
-        BasisSet basisSet(basisSetName, mol);
+        auto basisSet = std::make_shared<BasisSet>(basisSetName, mol);
 
         std::stringstream console;
         Integrals::MolInts mints;
-        HF::HF_Wfn rhfWfn = HF::RHF(mol, basisSet, 1E-8, 100,
+        HF::HF_Wfn rhfWfn = HF::RHF(mol, *basisSet, 1E-8, 100,
                                     &mints, nullptr, &console);
         fmt::print("{}\n", console.str());
         console.str("");
+
+        Outcome outcome;
+        outcome.basis = basisSet;
+        outcome.S = mints.S;
+        SetReferenceOrbitals(outcome, rhfWfn);
+
+        //Excited states and densities from the string-driven solver, the ground state alone as before
+        if (properties.excited.Requested() || properties.WantsDensities()) {
+            Excited::ExcitedStateOptions options = properties.excited;
+            options.densities = properties.WantsDensities();
+            std::optional<std::array<Eigen::MatrixXd, 3> > dipole;
+            if (basisSet->HasShells())
+                dipole = Integrals::DipoleIntegrals(*basisSet);
+            const CI::CIStates states = CI::FullCIStates(rhfWfn, mints, mol.CalculateVnn(),
+                                                         dipole ? &*dipole : nullptr, options, nullptr, &console);
+            fmt::print("{}\n", console.str());
+            fmt::print("\n\n--- Full Configuration Interaction ---\n");
+            fmt::print("  Molecule = {}\n", moleculeName ? moleculeName : "unknown");
+            fmt::print("  E(RHF) = {} hartrees\n", rhfWfn.E_HF);
+            fmt::print("  E(FCI correlation) = {} hartrees\n", states.groundEnergy - rhfWfn.E_HF);
+            fmt::print("  E(Total) = {} hartrees\n", states.groundEnergy);
+            fmt::print("  <S^2> = {:.6f}\n", states.groundSpinSquared);
+            if (!states.converged)
+                fmt::print(fg(fmt::color::crimson), "  The FCI ground state did not converge\n");
+            if (properties.excited.Requested())
+                Excited::Print(states.states, std::cout);
+            if (states.groundGamma)
+                outcome.densities.emplace("S0", Properties::FromMO("FCI", *states.groundGamma, rhfWfn.C_Alpha,
+                                                                   mints.S));
+            for (const Excited::ExcitedState &state: states.states.states)
+                if (state.gammaMO)
+                    outcome.densities.emplace(state.label, Properties::FromMO(
+                                                  "FCI " + state.label, *state.gammaMO, rhfWfn.C_Alpha, mints.S,
+                                                  state.spinGammaMO ? &*state.spinGammaMO : nullptr));
+            outcome.states = states.states;
+            return outcome;
+        }
 
         CI::CI_Wfn ciWfn = CI::CI(rhfWfn, mints, mol.CalculateVnn(), -1, nullptr, &console);
         fmt::print("{}\n", console.str());
@@ -264,6 +359,7 @@ namespace SCESS::Driver {
         fmt::print("  E(RHF) = {} hartrees\n", rhfWfn.E_HF);
         fmt::print("  E(FCI correlation) = {} hartrees\n", ciWfn.E_CI(0) - rhfWfn.E_HF);
         fmt::print("  E(Total) = {} hartrees\n", ciWfn.E_CI(0));
+        return outcome;
     }
     //
     bool IsMCSCF(Method method) {
@@ -274,20 +370,21 @@ namespace SCESS::Driver {
         return method == Method::UHF || IsMCSCF(method);
     }
     //
-    void CAS(Method method, const char *basisSetName, const Molecule &mol, const char *moleculeName,
-             const MCSCF::CASOptions &options) {
+    Outcome CAS(Method method, const char *basisSetName, const Molecule &mol, const char *moleculeName,
+                const MCSCF::CASOptions &options, const PropertyOptions &properties) {
         const bool scf = method == Method::CASSCF;
         const std::string name = MCSCF::MethodName(scf, options.nActiveElectrons, options.nActiveOrbitals);
         fmt::print(fmt::emphasis::bold, "--- Performing {} calculation on {} ---\n", name,
                    moleculeName ? moleculeName : "unknown");
-        const BasisSet basisSet(basisSetName, mol);
+        auto basis = std::make_shared<BasisSet>(basisSetName, mol);
+        const BasisSet &basisSet = *basis;
         //Check the active space before the integrals and SCF
         try {
             MCSCF::SelectActiveSpace(mol.GetNoAlphaElectrons(), mol.GetNoBetaElectrons(),
                                      (Eigen::Index) basisSet.GetNoFunctions(), options);
         } catch (const std::invalid_argument &e) {
             fmt::print(fg(fmt::color::crimson), "{}\n", e.what());
-            return;
+            return {};
         }
 
         std::stringstream console;
@@ -312,6 +409,46 @@ namespace SCESS::Driver {
         fmt::print("  E({} correlation) = {:.10f} hartrees\n", name, wfn.energy - start.E_reference);
         fmt::print("  <S^2> = {:.6f}\n", wfn.spinSquared);
         fmt::print("  E(Total) = {:.10f} hartrees\n", wfn.energy);
+
+        Outcome outcome;
+        outcome.basis = basis;
+        outcome.S = mints.S;
+        outcome.C = wfn.C;
+        outcome.orbitalEnergies = wfn.orbitalEnergies;
+        outcome.occupations = wfn.occupations;
+        if (!properties.excited.Requested()) {
+            if (properties.WantsDensities())
+                outcome.densities.emplace("S0", Properties::FromCAS(
+                                              wfn, mints.S,
+                                              fmt::format("{} root {}", name, wfn.targetRoot)));
+            return outcome;
+        }
+
+        //Excited states: the CASCI roots of the multiplicity on the final orbitals
+        Excited::ExcitedStateOptions stateOptions = properties.excited;
+        stateOptions.densities = properties.WantsDensities();
+        std::optional<std::array<Eigen::MatrixXd, 3> > dipole;
+        if (basis->HasShells())
+            dipole = Integrals::DipoleIntegrals(*basis);
+        console.str("");
+        const MCSCF::CASStateSet states = MCSCF::CASStates(mints, wfn, mol.CalculateVnn(),
+                                                           dipole ? &*dipole : nullptr, stateOptions, options,
+                                                           nullptr, &console);
+        fmt::print("{}", console.str());
+        if (scf)
+            fmt::print("  The states are CASCI roots on the final CASSCF orbitals (of root {})\n", wfn.targetRoot);
+        Excited::Print(states.states, std::cout);
+        if (properties.WantsDensities()) {
+            outcome.densities.emplace("S0", Properties::FromMO(name + " lowest state", states.groundGamma, wfn.C,
+                                                               mints.S));
+            for (const Excited::ExcitedState &state: states.states.states)
+                if (state.gammaMO)
+                    outcome.densities.emplace(state.label, Properties::FromMO(
+                                                  name + " " + state.label, *state.gammaMO, wfn.C, mints.S,
+                                                  state.spinGammaMO ? &*state.spinGammaMO : nullptr));
+        }
+        outcome.states = states.states;
+        return outcome;
     }
     //
     void FCIQMC(const char *basisSetName, const Molecule &mol, const char *moleculeName,
@@ -345,16 +482,17 @@ namespace SCESS::Driver {
 #pragma region Coupled-Cluster
     //
     //
-    void CCSD(const char *basisSetName, const Molecule &mol, const char *moleculeName) {
+    Outcome CCSD(const char *basisSetName, const Molecule &mol, const char *moleculeName,
+                 const PropertyOptions &properties) {
         fmt::print(fmt::emphasis::bold, "--- Performing CCSD calculation on {} ---\n",
                    moleculeName ? moleculeName : "unknown");
 
-        BasisSet basisSet(basisSetName, mol);
+        auto basisSet = std::make_shared<BasisSet>(basisSetName, mol);
 
         Integrals::MolInts mints;
         std::stringstream console;
         HF::HF_Wfn rhfWfn = HF::RHF(mol,
-                                    basisSet,
+                                    *basisSet,
                                     1e-08,
                                     100,
                                     &mints,
@@ -373,6 +511,23 @@ namespace SCESS::Driver {
         fmt::print("  E(RHF) = {} hartrees\n", rhfWfn.E_HF);
         fmt::print("  E(CCSD correlation) = {} hartrees\n", ccsdWfn.E_CCSD);
         fmt::print("  E(Total) = {} hartrees\n", ccsdWfn.E_CCSD + rhfWfn.E_HF);
+
+        Outcome outcome;
+        outcome.basis = basisSet;
+        outcome.S = mints.S;
+        SetReferenceOrbitals(outcome, rhfWfn);
+        if (properties.WantsDensities()) {
+            //The unrelaxed density from the Lambda equations (spin orbitals)
+            Excited::ExcitedStateOptions options;
+            options.densities = true;
+            const CC::EOM::CCSDStates cc = CC::EOM::EOM_EE_CCSD(rhfWfn, mints, mol.CalculateVnn(), nullptr,
+                                                                options, nullptr, &console);
+            fmt::print("{}\n", console.str());
+            if (cc.groundGamma)
+                outcome.densities.emplace("S0", Properties::FromMO("CCSD (Lambda, unrelaxed)", *cc.groundGamma,
+                                                                   rhfWfn.C_Alpha, mints.S));
+        }
+        return outcome;
     }
     //
     void CCSD_T(const char *basisSetName, const Molecule &mol, const char *moleculeName) {
@@ -751,6 +906,12 @@ namespace SCESS::Driver {
                     if (!wfn.converged)
                         return std::nullopt;
                     return rhf.E_HF + wfn.E_CC + wfn.E_PT;
+                }
+                case Method::CISD: {
+                    const CI::CI_Wfn ci = CI::CI(rhf, mints, mol.CalculateVnn(), 2, nullptr, &console);
+                    if (ci.E_CI.size() == 0)
+                        return std::nullopt;
+                    return ci.E_CI(0);
                 }
                 case Method::FCI: {
                     const CI::CI_Wfn ci = CI::CI(rhf, mints, mol.CalculateVnn(), -1, nullptr, &console);
