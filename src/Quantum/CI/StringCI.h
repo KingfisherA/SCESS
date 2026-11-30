@@ -1,6 +1,7 @@
 #pragma once
 #include <cstdint>
 #include <memory>
+#include <string>
 #include <vector>
 #include <Eigen/Core>
 
@@ -56,6 +57,8 @@ namespace SCESS::CI {
         [[nodiscard]] Eigen::VectorXd Diagonal() const;
         //S^2 x
         [[nodiscard]] Eigen::VectorXd SpinSquaredProduct(const Eigen::VectorXd &c) const;
+        [[nodiscard]] double SpinShift() const { return mSpinShift; }
+        [[nodiscard]] double TargetS2() const { return mTargetS2; }
 
     private:
         Eigen::VectorXd Apply(const Eigen::VectorXd &c) const;
@@ -90,6 +93,46 @@ namespace SCESS::CI {
     //
     StringRDMs ComputeRDMs(const StringSpace &alpha, const StringSpace &beta,
                            const Eigen::VectorXd &bra, const Eigen::VectorXd &ket, bool twoBody = true);
+    //
+    //The lowest roots of (H + shift (S^2 - target)) (the FCISigma operator)
+    struct StringCIRoots {
+        //Electronic energies without the spin penalty, lowest (with it) first
+        Eigen::VectorXd energies;
+        //<S^2> of each root
+        Eigen::VectorXd spinSquared;
+        //One normalised column per root
+        Eigen::MatrixXd vectors;
+        //Residual norms of the roots (zero for a dense diagonalisation)
+        Eigen::VectorXd residualNorms;
+        bool converged = false;
+    };
+    //
+    /**
+     * The lowest nRoots roots of sigma: dense diagonalisation of sigma(I) for up to denseLimit determinants, otherwise
+     * Davidson's method from guess (when it has the right size and at least nRoots columns) or from unit vectors on
+     * the nRoots + extraGuesses lowest diagonal elements
+     */
+    StringCIRoots SolveStringCIRoots(const FCISigma &sigma, Eigen::Index nRoots, double residualTolerance,
+                                     const Eigen::MatrixXd *guess, const DH::Thread *thread,
+                                     size_t maxIterations = 1000, Eigen::Index denseLimit = 1000,
+                                     Eigen::Index extraGuesses = 0);
+    //
+    //The lowest roots of sigma with <S^2> = sigma.TargetS2() (within spinTolerance): solves for more roots until there
+    //are nWanted of them (or the space is exhausted)
+    struct StringCIManifold {
+        StringCIRoots roots;
+        //Indices of the roots with the target spin, lowest energy first, at most nWanted
+        std::vector<Eigen::Index> members;
+    };
+    //
+    StringCIManifold SolveStringCIManifold(const FCISigma &sigma, Eigen::Index nWanted, double residualTolerance,
+                                           const DH::Thread *thread, double spinTolerance = 0.1);
+    //
+    //Determinant (alpha string, beta string) of element index of a CI vector of sigma, described by its excitation
+    //from the reference of the lowest nAlphaRef alpha and nBetaRef beta orbitals: "5a 5b -> 6a 6b" (1-based
+    //orbitals), or "reference". The reference can have other numbers of electrons than sigma's determinants (e.g.
+    //"5b -> 6a" for an M_s = 1 determinant from a closed shell).
+    std::string DescribeDeterminant(const FCISigma &sigma, Eigen::Index index, uint32_t nAlphaRef, uint32_t nBetaRef);
     //
     //
 }

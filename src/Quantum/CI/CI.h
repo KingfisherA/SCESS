@@ -12,6 +12,7 @@
 #include "Dahlia/Utilities/Memory.h"
 #include "Quantum/Integrals/Integrals.h"
 #include "Quantum/HF/HF.h"
+#include "Quantum/Solvers/Davidson.h"
 
 
 namespace DH {
@@ -302,15 +303,11 @@ namespace SCESS::CI {
     //beta electrons, over nSpatialOrbitals orbitals of each spin
     std::vector<SlaterDet> ConnectedDeterminants(SlaterDet det, uint32_t nSpatialOrbitals);
     //
-    struct DavidsonResult {
-        Eigen::VectorXd eigenvalues;
-        Eigen::MatrixXd eigenvectors;
-        bool converged = false;
-    };
+    using DavidsonResult = Solvers::DavidsonResult;
     //
     /**
      * Lowest eigenpairs of a real symmetric matrix from its products with vectors (Davidson's method with the
-     * diagonal preconditioner)
+     * diagonal preconditioner); forwards to Solvers::SymmetricDavidson with one root per guess column
      * @param sigma Computes H x for a block of column vectors x
      * @param diagonal The diagonal of H
      * @param guess Initial vectors, one column per root

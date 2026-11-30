@@ -43,46 +43,15 @@ namespace SCESS::MCSCF {
             const Index nDet = sigma.Size();
             nRoots = (int) std::min<Index>(std::max(nRoots, 1), nDet);
 
+            const CI::StringCIRoots roots = CI::SolveStringCIRoots(sigma, nRoots, options.ciResidualTolerance, guess,
+                                                                   thread, 1000, DENSE_LIMIT);
+            if (thread && thread->ShouldStop())
+                return {};
             CISolution ci;
-            VectorXd eigenvalues;
-            if (nDet <= DENSE_LIMIT) {
-                const MatrixXd H = sigma(MatrixXd::Identity(nDet, nDet));
-                const SelfAdjointEigenSolver<MatrixXd> solver(0.5 * (H + H.transpose()));
-                eigenvalues = solver.eigenvalues().head(nRoots);
-                ci.vectors = solver.eigenvectors().leftCols(nRoots);
-                ci.converged = true;
-            } else {
-                const VectorXd diagonal = sigma.Diagonal();
-                MatrixXd start;
-                if (guess && guess->rows() == nDet && guess->cols() >= nRoots)
-                    start = guess->leftCols(nRoots);
-                else {
-                    //Unit vectors on the lowest diagonal elements
-                    std::vector<Index> order(nDet);
-                    std::iota(order.begin(), order.end(), 0);
-                    std::partial_sort(order.begin(), order.begin() + nRoots, order.end(),
-                                      [&](Index a, Index b) { return diagonal(a) < diagonal(b); });
-                    start = MatrixXd::Zero(nDet, nRoots);
-                    for (int k = 0; k < nRoots; k++)
-                        start(order[k], k) = 1.0;
-                }
-                const CI::DavidsonResult davidson = CI::Davidson(sigma, diagonal, start,
-                                                                 options.ciResidualTolerance, 1000, thread);
-                if (thread && thread->ShouldStop())
-                    return {};
-                eigenvalues = davidson.eigenvalues;
-                ci.vectors = davidson.eigenvectors;
-                ci.converged = davidson.converged;
-            }
-
-            //The energies without the spin penalty: <H> = <H + shift (S^2 - target)> - shift (<S^2> - target)
-            ci.energies.resize(nRoots);
-            ci.spinSquared.resize(nRoots);
-            for (int k = 0; k < nRoots; k++) {
-                ci.vectors.col(k).normalize();
-                ci.spinSquared(k) = ci.vectors.col(k).dot(sigma.SpinSquaredProduct(ci.vectors.col(k)));
-                ci.energies(k) = ham.E_core + eigenvalues(k) - options.spinShift * (ci.spinSquared(k) - targetS2);
-            }
+            ci.vectors = roots.vectors;
+            ci.converged = roots.converged;
+            ci.spinSquared = roots.spinSquared;
+            ci.energies = roots.energies.array() + ham.E_core;
 
             //The target root, tracked by overlap with the previous one
             ci.target = std::min(options.root, nRoots - 1);

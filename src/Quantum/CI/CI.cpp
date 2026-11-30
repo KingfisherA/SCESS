@@ -476,86 +476,10 @@ namespace SCESS::CI {
                             const double residualTolerance,
                             const size_t maxIterations,
                             const DH::Thread *thread) {
-        const Index n = diagonal.size();
-        const Index nRoots = guess.cols();
-        //The subspace collapses onto the current Ritz vectors when it would exceed this size
-        const Index maxSubspace = std::min<Index>(n, std::max<Index>(4 * nRoots, 12));
-
-        //Orthonormal basis of the subspace and H times it
-        MatrixXd V = HouseholderQR<MatrixXd>(guess).householderQ() * MatrixXd::Identity(n, nRoots);
-        MatrixXd S = sigma(V);
-
-        DavidsonResult result;
-        for (size_t iteration = 0; iteration < maxIterations; iteration++) {
-            if (thread && thread->ShouldStop())
-                return {};
-
-            const MatrixXd subspaceH = V.transpose() * S;
-            const SelfAdjointEigenSolver<MatrixXd> eig(0.5 * (subspaceH + subspaceH.transpose()));
-            const VectorXd theta = eig.eigenvalues().head(nRoots);
-            const MatrixXd Y = eig.eigenvectors().leftCols(nRoots);
-            MatrixXd X = V * Y;
-            MatrixXd SX = S * Y;
-            const MatrixXd R = SX - X * theta.asDiagonal();
-
-            result.eigenvalues = theta;
-            result.eigenvectors = X;
-            Progress::Report(Progress::ENERGY_PLOT, "E(CI)", (double) iteration, theta(0));
-            Progress::Report(Progress::CONVERGENCE_PLOT, "|r| (ground state)", (double) iteration, R.col(0).norm());
-
-            //Diagonally preconditioned corrections of the unconverged roots
-            std::vector<VectorXd> corrections;
-            for (Index k = 0; k < nRoots; k++) {
-                if (R.col(k).norm() < residualTolerance)
-                    continue;
-                VectorXd t(n);
-                for (Index i = 0; i < n; i++) {
-                    double denominator = theta(k) - diagonal(i);
-                    if (std::abs(denominator) < 1e-8)
-                        denominator = denominator < 0.0 ? -1e-8 : 1e-8;
-                    t(i) = R(i, k) / denominator;
-                }
-                corrections.push_back(std::move(t));
-            }
-            if (corrections.empty()) {
-                result.converged = true;
-                return result;
-            }
-
-            if (V.cols() + (Index) corrections.size() > maxSubspace) {
-                V = std::move(X);
-                S = std::move(SX);
-            }
-
-            //Orthogonalise the corrections against the subspace (twice for numerical stability) and append them
-            std::vector<VectorXd> added;
-            for (VectorXd &t: corrections) {
-                for (int pass = 0; pass < 2; pass++) {
-                    t -= V * (V.transpose() * t);
-                    for (const VectorXd &a: added)
-                        t -= a.dot(t) * a;
-                }
-                const double norm = t.norm();
-                if (norm > 1e-10)
-                    added.push_back(t / norm);
-            }
-            if (added.empty()) {
-                result.converged = true;
-                return result;
-            }
-
-            MatrixXd newV(n, (Index) added.size());
-            for (Index k = 0; k < newV.cols(); k++)
-                newV.col(k) = added[k];
-            const MatrixXd newS = sigma(newV);
-
-            const Index m = V.cols();
-            V.conservativeResize(n, m + newV.cols());
-            V.rightCols(newV.cols()) = newV;
-            S.conservativeResize(n, m + newS.cols());
-            S.rightCols(newS.cols()) = newS;
-        }
-        return result;
+        Solvers::DavidsonOptions options;
+        options.residualTolerance = residualTolerance;
+        options.maxIterations = maxIterations;
+        return Solvers::SymmetricDavidson(sigma, diagonal, guess, guess.cols(), options, thread);
     }
     //
     //

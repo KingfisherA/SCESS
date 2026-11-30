@@ -124,6 +124,8 @@ add_library(QuantumSCESS SHARED
   "${SCESS_SRC_DIR}/Quantum/MCSCF/ActiveSpace.cpp"
   "${SCESS_SRC_DIR}/Quantum/MCSCF/CASCI.cpp"
   "${SCESS_SRC_DIR}/Quantum/MCSCF/CASSCF.cpp"
+  "${SCESS_SRC_DIR}/Quantum/Solvers/Davidson.cpp"
+  "${SCESS_SRC_DIR}/Quantum/Solvers/Davidson.h"
 )
 scess_target_defaults(QuantumSCESS)
 scess_target_optimisations(QuantumSCESS)

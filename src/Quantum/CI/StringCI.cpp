@@ -7,6 +7,11 @@
 //
 #include "StringCI.h"
 #include "Tensor/TensorParallel.h"
+#include "Dahlia/Tools/Threading.h"
+#include <Eigen/Eigenvalues>
+#include <fmt/format.h>
+#include <numeric>
+#include <tuple>
 
 
 //
@@ -333,5 +338,114 @@ namespace SCESS::CI {
         return rdms;
     }
     //
+    //
+    //
+    StringCIRoots SolveStringCIRoots(const FCISigma &sigma, Index nRoots, const double residualTolerance,
+                                     const MatrixXd *guess, const DH::Thread *thread, const size_t maxIterations,
+                                     const Index denseLimit, const Index extraGuesses) {
+        const Index nDet = sigma.Size();
+        nRoots = std::min<Index>(std::max<Index>(nRoots, 1), nDet);
+
+        StringCIRoots roots;
+        VectorXd eigenvalues;
+        if (nDet <= denseLimit) {
+            const MatrixXd H = sigma(MatrixXd::Identity(nDet, nDet));
+            const SelfAdjointEigenSolver<MatrixXd> solver(0.5 * (H + H.transpose()));
+            eigenvalues = solver.eigenvalues().head(nRoots);
+            roots.vectors = solver.eigenvectors().leftCols(nRoots);
+            roots.residualNorms = VectorXd::Zero(nRoots);
+            roots.converged = true;
+        } else {
+            const VectorXd diagonal = sigma.Diagonal();
+            MatrixXd start;
+            if (guess && guess->rows() == nDet && guess->cols() >= nRoots)
+                start = guess->leftCols(std::min<Index>(guess->cols(), nRoots + extraGuesses));
+            else {
+                //Unit vectors on the lowest diagonal elements
+                const Index nGuess = std::min<Index>(nDet, nRoots + extraGuesses);
+                std::vector<Index> order(nDet);
+                std::iota(order.begin(), order.end(), 0);
+                std::partial_sort(order.begin(), order.begin() + nGuess, order.end(),
+                                  [&](Index a, Index b) { return diagonal(a) < diagonal(b); });
+                start = MatrixXd::Zero(nDet, nGuess);
+                for (Index k = 0; k < nGuess; k++)
+                    start(order[k], k) = 1.0;
+            }
+            Solvers::DavidsonOptions options;
+            options.residualTolerance = residualTolerance;
+            options.maxIterations = maxIterations;
+            const Solvers::DavidsonResult davidson = Solvers::SymmetricDavidson(sigma, diagonal, start, nRoots,
+                                                                                options, thread);
+            if (thread && thread->ShouldStop())
+                return {};
+            eigenvalues = davidson.eigenvalues;
+            roots.vectors = davidson.eigenvectors;
+            roots.residualNorms = davidson.residualNorms;
+            roots.converged = davidson.converged;
+        }
+
+        //The energies without the spin penalty: <H> = <H + shift (S^2 - target)> - shift (<S^2> - target)
+        const Index nFound = eigenvalues.size();
+        roots.energies.resize(nFound);
+        roots.spinSquared.resize(nFound);
+        for (Index k = 0; k < nFound; k++) {
+            roots.vectors.col(k).normalize();
+            roots.spinSquared(k) = roots.vectors.col(k).dot(sigma.SpinSquaredProduct(roots.vectors.col(k)));
+            roots.energies(k) = eigenvalues(k) - sigma.SpinShift() * (roots.spinSquared(k) - sigma.TargetS2());
+        }
+        return roots;
+    }
+    //
+    StringCIManifold SolveStringCIManifold(const FCISigma &sigma, const Index nWanted, const double residualTolerance,
+                                           const DH::Thread *thread, const double spinTolerance) {
+        const Index dimension = sigma.Size();
+        Index request = std::min<Index>(dimension, nWanted + 2);
+        StringCIManifold manifold;
+        while (true) {
+            manifold.roots = SolveStringCIRoots(sigma, request, residualTolerance, nullptr, thread, 1000, 1000, 4);
+            manifold.members.clear();
+            for (Index k = 0; k < manifold.roots.energies.size(); k++)
+                if (std::abs(manifold.roots.spinSquared(k) - sigma.TargetS2()) < spinTolerance)
+                    manifold.members.push_back(k);
+            if ((Index) manifold.members.size() >= nWanted || request >= dimension ||
+                (thread && thread->ShouldStop()))
+                break;
+            request = std::min<Index>(dimension, 2 * request);
+        }
+        //Lowest energy first among the members (the penalty can reorder them)
+        std::ranges::stable_sort(manifold.members, [&](Index a, Index b) {
+            return manifold.roots.energies(a) < manifold.roots.energies(b);
+        });
+        if ((Index) manifold.members.size() > nWanted)
+            manifold.members.resize((size_t) nWanted);
+        return manifold;
+    }
+    //
+    std::string DescribeDeterminant(const FCISigma &sigma, const Index index, const uint32_t nAlphaRef,
+                                    const uint32_t nBetaRef) {
+        const Index nBeta = sigma.NumBetaStrings();
+        const OrbBitStr alpha = sigma.Alpha().strings[(size_t) (index / nBeta)];
+        const OrbBitStr beta = sigma.Beta().strings[(size_t) (index % nBeta)];
+        auto Lowest = [](uint32_t n) { return n >= 64 ? ~OrbBitStr{0} : (OrbBitStr{1} << n) - 1; };
+        const OrbBitStr alphaRef = Lowest(nAlphaRef), betaRef = Lowest(nBetaRef);
+        std::string holes, particles;
+        for (uint32_t p = 0; p < sigma.Alpha().nOrbitals; p++) {
+            const OrbBitStr bit = 1ULL << p;
+            for (const auto &[string, reference, spin]: {std::tuple{alpha, alphaRef, 'a'},
+                                                         std::tuple{beta, betaRef, 'b'}}) {
+                if ((reference & bit) && !(string & bit))
+                    holes += fmt::format("{}{} ", p + 1, spin);
+                if (!(reference & bit) && (string & bit))
+                    particles += fmt::format("{}{} ", p + 1, spin);
+            }
+        }
+        if (holes.empty() && particles.empty())
+            return "reference";
+        if (!holes.empty())
+            holes.pop_back();
+        if (!particles.empty())
+            particles.pop_back();
+        return holes + " -> " + particles;
+    }
     //
 }
