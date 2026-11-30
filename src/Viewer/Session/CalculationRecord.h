@@ -8,6 +8,7 @@
 #include <Eigen/Core>
 //
 #include "Quantum/Basis/BasisSet.h"
+#include "Quantum/Excited/ExcitedStates.h"
 #include "Quantum/Molecule.h"
 #include "Quantum/Optimise/GDIIS.h"
 #include "Viewer/Session/Methods.h"
@@ -24,15 +25,19 @@ namespace SCESS::Viewer {
         //"" for restricted orbitals, otherwise "Alpha" or "Beta"
         std::string label;
         Eigen::VectorXd energies;
-        //Electrons in each orbital (0-2 for restricted orbitals, 0-1 for alpha or beta)
-        Eigen::VectorXi occupation;
+        //Electrons in each orbital (0-2 for restricted orbitals, 0-1 for alpha or beta; fractional for natural
+        //orbitals)
+        Eigen::VectorXd occupation;
         //One column of AO coefficients per orbital (empty for the spinors of DHF, see SpinorOrbitals)
         Eigen::MatrixXd coefficients;
+        //Natural orbitals: ordered by occupation, and energies has no meaning
+        bool natural = false;
 
-        //Index of the highest occupied orbital, or -1
+        //Index of the highest occupied orbital (more than half filled), or -1
         [[nodiscard]] Eigen::Index Homo() const {
+            const double half = label.empty() ? 1.0 : 0.5;
             for (Eigen::Index i = occupation.size() - 1; i >= 0; i--)
-                if (occupation(i) > 0)
+                if (occupation(i) > half - 1e-6)
                     return i;
             return -1;
         }
@@ -57,6 +62,19 @@ namespace SCESS::Viewer {
         BasisSet basis;
         //Set for DHF: the orbitals are then plotted from these
         std::shared_ptr<const SpinorOrbitals> spinors;
+    };
+    //
+    //A one-particle density of a calculation (the ground state, or an excited state)
+    struct DensityRecord {
+        //"S0" for the ground state, otherwise the state's label ("S1", "T1", ...)
+        std::string key;
+        //E.g. "CCSD (Lambda, unrelaxed)"
+        std::string label;
+        //Total and alpha - beta AO density matrices
+        Eigen::MatrixXd total;
+        std::optional<Eigen::MatrixXd> spin;
+        //Its natural orbitals (occupations in OrbitalSpin::occupation)
+        std::shared_ptr<const OrbitalSet> natural;
     };
     //
     enum class RecordStatus {
@@ -131,6 +149,10 @@ namespace SCESS::Viewer {
         std::chrono::system_clock::time_point finishedAt;
 
         std::shared_ptr<const OrbitalSet> orbitals;
+        //One-particle densities: the ground state first, then the excited states that have one
+        std::vector<DensityRecord> densities;
+        //Excited states of the excited state methods
+        std::optional<Excited::ExcitedStateSet> states;
 
         //Set for a geometry optimisation; the energies, orbitals and geometry are then those of its last geometry
         std::optional<OptimisationSummary> optimisation;

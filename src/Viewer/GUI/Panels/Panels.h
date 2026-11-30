@@ -148,6 +148,7 @@ namespace SCESS::Viewer {
         void DrawTable(ViewerContext &ctx);
         void DrawDetails(ViewerContext &ctx, const CalculationRecord &record);
         void DrawOptimisation(ViewerContext &ctx, const CalculationRecord &record);
+        void DrawExcitedStates(ViewerContext &ctx, const CalculationRecord &record);
         std::string mExportMessage;
         bool mExportFailed = false;
     };
@@ -160,6 +161,10 @@ namespace SCESS::Viewer {
         void DrawSurfaceSettings(ViewerContext &ctx);
         int mSpinTab = 0;
         bool mScrollToSelection = false;
+        //The orbitals listed: 0 for the reference's, k for the natural orbitals of density k - 1 of the record
+        int mOrbitalSet = 0;
+        //The density of the record the density buttons show
+        int mDensity = 0;
     };
     //
     class MonitorPanel {

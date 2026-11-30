@@ -169,6 +169,31 @@ namespace SCESS::Viewer {
                     settings.casActiveOrbitals = active;
             }
 
+            // -- Excited states and densities --
+            if (IsExcitedStateMethod(settings.method)) {
+                Widgets::PropertyRow("Excited states", "The number of excited states of each spin (0: none for "
+                                     "FCI, CISD and the CAS methods, 5 for CIS and EOM-CCSD)");
+                ImGui::InputInt("##excitedRoots", &settings.excitedRoots, 1, 1);
+                settings.excitedRoots = std::clamp(settings.excitedRoots, 0, 100);
+                Widgets::PropertyRow("Up to (eV)", "Every state up to this excitation energy (0 for no limit); "
+                                     "with a number of states, those of them below it");
+                ImGui::InputDouble("##excitedEmax", &settings.excitedEmax, 0.5, 1.0, "%.2f");
+                settings.excitedEmax = std::clamp(settings.excitedEmax, 0.0, 1000.0);
+                if (!IsMCSCF(settings.method)) {
+                    Widgets::PropertyRow("Spin", "The excited states found: singlets, triplets or both (the CAS "
+                                         "methods find states of the multiplicity)");
+                    static const char *SPINS[] = {"Singlets", "Triplets", "Both"};
+                    settings.excitedSpin = std::clamp(settings.excitedSpin, 0, 2);
+                    ImGui::Combo("##excitedSpin", &settings.excitedSpin, SPINS, 3);
+                }
+            }
+            if (SupportsDensity(settings.reference, settings.method)) {
+                Widgets::PropertyRow("Densities", "One-particle densities: natural orbitals and density "
+                                     "isosurfaces (Orbitals panel) of the ground and excited states. CCSD and "
+                                     "EOM-CCSD solve the Lambda equations for them (unrelaxed densities).");
+                ImGui::Checkbox("##densities", &settings.densities);
+            }
+
             // -- Reference --
             Widgets::PropertyRow("Reference", "The self-consistent field reference");
             if (ImGui::BeginCombo("##reference", GetInfo(settings.reference).shortName)) {

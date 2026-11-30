@@ -1,3 +1,4 @@
+#include "Viewer/Scene/OrbitalSurface.h"
 #include<Quantum/Q_PCH.h>
 #include "Viewer/Application/Application.h"
 #include <ImGui/imgui.h>
@@ -457,6 +458,20 @@ namespace SCESS::Viewer {
             ImGui::Separator();
             if (ImGui::MenuItem("Export Results (CSV)...", nullptr, false, !session.History().empty()))
                 ExportResults();
+            {
+                //The orbital or density isosurface shown, as a Gaussian cube file
+                OrbitalSurface &surface = mCalcLayer->Context().surface;
+                const bool canExport = surface.GetState() == OrbitalSurface::State::Ready &&
+                                       session.GetMolecule() != nullptr;
+                if (ImGui::MenuItem("Export Cube...", nullptr, false, canExport))
+                    if (const auto path = Widgets::SaveFileDialog("cube", "cube")) {
+                        std::string error;
+                        mStatusMessage = surface.ExportCube(*path, *session.GetMolecule(), error)
+                                             ? "Saved " + *path
+                                             : error;
+                        mStatusMessageTime = ImGui::GetTime();
+                    }
+            }
             if (ImGui::MenuItem("Save Console Log...")) {
                 if (const auto path = Widgets::SaveFileDialog("txt,log", "txt")) {
                     std::string error;

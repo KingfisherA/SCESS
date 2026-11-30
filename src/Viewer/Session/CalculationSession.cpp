@@ -8,6 +8,11 @@
 #include <numeric>
 //
 #include "Quantum/CC/CC.h"
+#include "Quantum/CC/EOM_CCSD.h"
+#include "Quantum/CI/CIStates.h"
+#include "Quantum/Excited/CIS.h"
+#include "Quantum/Integrals/Integrals.h"
+#include "Quantum/Properties/Density.h"
 #include "Quantum/CC/Generic/GenericCC.h"
 #include "Quantum/CI/CI.h"
 #include "Quantum/DFT/DFT.h"
@@ -64,18 +69,26 @@ namespace SCESS::Viewer {
     }
 
     namespace {
-        //Orders the orbitals of one spin by energy; degenerate orbitals keep their relative order
+        //Orders the orbitals of one spin by energy (natural orbitals by descending occupation); degenerate
+        //orbitals keep their relative order
         OrbitalSpin MakeOrbitalSpin(std::string label, const Eigen::VectorXd &energies,
-                                    const Eigen::VectorXi &occupation, const Eigen::MatrixXd &coefficients) {
+                                    const Eigen::VectorXd &occupation, const Eigen::MatrixXd &coefficients,
+                                    bool natural = false) {
             std::vector<Eigen::Index> order(energies.size());
             std::iota(order.begin(), order.end(), 0);
-            std::stable_sort(order.begin(), order.end(),
-                             [&energies](Eigen::Index a, Eigen::Index b) { return energies[a] < energies[b]; });
+            if (natural)
+                std::stable_sort(order.begin(), order.end(), [&occupation](Eigen::Index a, Eigen::Index b) {
+                    return occupation[a] > occupation[b];
+                });
+            else
+                std::stable_sort(order.begin(), order.end(),
+                                 [&energies](Eigen::Index a, Eigen::Index b) { return energies[a] < energies[b]; });
 
             OrbitalSpin spin;
             spin.label = std::move(label);
+            spin.natural = natural;
             spin.energies.resize(energies.size());
-            spin.occupation = Eigen::VectorXi::Zero(energies.size());
+            spin.occupation = Eigen::VectorXd::Zero(energies.size());
             spin.coefficients.resize(coefficients.rows(), coefficients.cols());
             for (Eigen::Index i = 0; i < energies.size(); i++) {
                 spin.energies[i] = energies[order[i]];
@@ -84,6 +97,50 @@ namespace SCESS::Viewer {
                 spin.coefficients.col(i) = coefficients.col(order[i]);
             }
             return spin;
+        }
+
+        OrbitalSpin MakeOrbitalSpin(std::string label, const Eigen::VectorXd &energies,
+                                    const Eigen::VectorXi &occupation, const Eigen::MatrixXd &coefficients) {
+            return MakeOrbitalSpin(std::move(label), energies, Eigen::VectorXd(occupation.cast<double>()),
+                                   coefficients);
+        }
+
+        //A density and its natural orbitals into the record
+        void AddDensity(CalculationRecord &record, std::string key, const Properties::OneParticleDensity &density,
+                        const BasisSet &basis) {
+            auto natural = std::make_shared<OrbitalSet>();
+            const Properties::NaturalOrbitals &no = density.natural;
+            natural->spins = {MakeOrbitalSpin("", Eigen::VectorXd::Zero(no.occupations.size()), no.occupations,
+                                              no.C, true)};
+            natural->basis = basis;
+            record.densities.push_back({std::move(key), density.label, density.total, density.spin,
+                                        std::move(natural)});
+        }
+
+        //The excited states the settings ask for
+        Excited::ExcitedStateOptions MakeExcitedOptions(const CalculationSettings &settings) {
+            Excited::ExcitedStateOptions options;
+            options.nRoots = std::max(settings.excitedRoots, 0);
+            if (settings.excitedEmax > 0.0)
+                options.emax_eV = settings.excitedEmax;
+            options.spin = settings.excitedSpin == 1
+                               ? Excited::Spin::Triplet
+                               : settings.excitedSpin == 2 ? Excited::Spin::Both : Excited::Spin::Singlet;
+            options.densities = settings.densities;
+            return options;
+        }
+
+        //The densities of the excited states (MO densities over C) and the states into the record
+        void AddStates(CalculationRecord &record, const Excited::ExcitedStateSet &states, const Eigen::MatrixXd &C,
+                       const Eigen::MatrixXd &S, const BasisSet &basis) {
+            for (const Excited::ExcitedState &state: states.states)
+                if (state.gammaMO)
+                    AddDensity(record, state.label, Properties::FromMO(states.method + " " + state.label,
+                                                                       *state.gammaMO, C, S,
+                                                                       state.spinGammaMO
+                                                                           ? &*state.spinGammaMO
+                                                                           : nullptr), basis);
+            record.states = states;
         }
 
         //The CASCI / CASSCF options of the settings; throws std::invalid_argument for a malformed orbital list
@@ -525,6 +582,10 @@ namespace SCESS::Viewer {
         mConsole << "=== " << mRunningDescription << " ===\n";
         //Exceptions must not escape the worker thread
         try {
+            if (settings.optimiseGeometry &&
+                (settings.method == Method::CIS || settings.method == Method::EOM_CCSD))
+                throw std::invalid_argument("Geometry optimisation needs a ground state method: CIS and EOM-CCSD "
+                                            "give excited states (optimise with RHF or CCSD)");
             if (settings.optimiseGeometry)
                 RunOptimisation(settings, *molecule, record);
             else if (GetInfo(settings.method).isF12)
@@ -621,6 +682,8 @@ namespace SCESS::Viewer {
                 record.components.push_back({"E(KS-DFT)", ks.E_KS});
                 record.total = record.referenceEnergy = ks.E_KS;
                 SetOrbitals({MakeOrbitalSpin("", ks.Ep, ks.Occ, ks.C)});
+                if (settings.densities)
+                    AddDensity(record, "S0", Properties::FromKS(ks, Integrals::OverlapMatrix(basis)), basis);
                 return;
             }
             case Reference::UHF: {
@@ -636,6 +699,8 @@ namespace SCESS::Viewer {
                     MakeOrbitalSpin("Alpha", uhf.Ep_Alpha, uhf.Occ_Alpha, uhf.C_Alpha),
                     MakeOrbitalSpin("Beta", uhf.Ep_Beta, uhf.Occ_Beta, uhf.C_Beta)
                 });
+                if (settings.densities)
+                    AddDensity(record, "S0", Properties::FromUHF(uhf, Integrals::OverlapMatrix(basis)), basis);
                 return;
             }
             case Reference::DHF: {
@@ -706,7 +771,7 @@ namespace SCESS::Viewer {
                 OrbitalSpin spin;
                 spin.label = "Spinors";
                 spin.energies = dhf.energies.tail(nPositive);
-                spin.occupation = dhf.occupation.tail(nPositive);
+                spin.occupation = dhf.occupation.tail(nPositive).cast<double>();
                 auto spinors = std::make_shared<SpinorOrbitals>();
                 spinors->evaluator = std::make_shared<const HF::SpinorEvaluator>(dhf.basis);
                 spinors->coefficients = dhf.C.rightCols(nPositive);
@@ -732,6 +797,13 @@ namespace SCESS::Viewer {
         record.referenceEnergy = rhf.E_HF;
         //Occ_Alpha counts the alpha electron of each doubly occupied orbital
         SetOrbitals({MakeOrbitalSpin("", rhf.Ep_Alpha, Eigen::VectorXi(2 * rhf.Occ_Alpha), rhf.C_Alpha)});
+        auto AddMODensity = [&](const std::string &label, const Eigen::MatrixXd &gammaMO) {
+            AddDensity(record, "S0", Properties::FromMO(label, gammaMO, rhf.C_Alpha, mints->S), basis);
+        };
+        const Excited::ExcitedStateOptions excited = MakeExcitedOptions(settings);
+        std::optional<std::array<Eigen::MatrixXd, 3> > dipole;
+        if (IsExcitedStateMethod(settings.method) && basis.HasShells())
+            dipole = Integrals::DipoleIntegrals(basis);
 
         const double Vnn = molecule.CalculateVnn();
         auto AddCorrelation = [&record, &rhf](const std::string &label, double correlation) {
@@ -742,14 +814,71 @@ namespace SCESS::Viewer {
         switch (settings.method) {
             case Method::None:
                 record.total = rhf.E_HF;
+                if (settings.densities)
+                    AddDensity(record, "S0", Properties::FromRHF(rhf, mints->S), basis);
                 break;
             case Method::MP2:
-                AddCorrelation("E(MP2 correlation)", HF::MP2_RHF_ClosedShellAO(rhf, mints->eri, &mThread, &mConsole));
+                if (settings.densities) {
+                    const HF::MP2_Density mp2 = HF::MP2_RHF_UnrelaxedDensity(rhf, mints->eri, &mThread, &mConsole);
+                    AddCorrelation("E(MP2 correlation)", mp2.E_MP2);
+                    AddMODensity("MP2 (unrelaxed)", mp2.gammaMO);
+                } else
+                    AddCorrelation("E(MP2 correlation)",
+                                   HF::MP2_RHF_ClosedShellAO(rhf, mints->eri, &mThread, &mConsole));
                 break;
             case Method::CCSD: {
                 const CC::RCCSD_Wfn ccsd = CC::RCCSD_DIIS(rhf, *mints, &mThread, &mConsole);
                 AddCorrelation("E(CCSD correlation)", ccsd.E_CCSD);
                 if (!ccsd.converged)
+                    record.status = RecordStatus::NotConverged;
+                if (settings.densities && !mThread.ShouldStop()) {
+                    Excited::ExcitedStateOptions options;
+                    options.densities = true;
+                    const CC::EOM::CCSDStates cc = CC::EOM::EOM_EE_CCSD(rhf, *mints, Vnn, nullptr, options,
+                                                                        &mThread, &mConsole);
+                    if (cc.groundGamma)
+                        AddMODensity("CCSD (Lambda, unrelaxed)", *cc.groundGamma);
+                }
+                break;
+            }
+            case Method::CIS: {
+                Excited::ExcitedStateOptions options = excited;
+                if (!options.Requested())
+                    options.nRoots = 5;
+                const Excited::ExcitedStateSet states = Excited::CIS(rhf, *mints, dipole ? &*dipole : nullptr,
+                                                                     options, &mThread, &mConsole);
+                record.total = rhf.E_HF;
+                if (settings.densities)
+                    AddDensity(record, "S0", Properties::FromRHF(rhf, mints->S), basis);
+                AddStates(record, states, rhf.C_Alpha, mints->S, basis);
+                break;
+            }
+            case Method::CISD: {
+                const CI::CIStates ci = CI::TruncatedCIStates(rhf, *mints, Vnn, 2, dipole ? &*dipole : nullptr,
+                                                              excited, &mThread, &mConsole);
+                if (mThread.ShouldStop())
+                    break;
+                AddCorrelation("E(CISD correlation)", ci.groundEnergy - rhf.E_HF);
+                if (ci.groundGamma)
+                    AddMODensity("CISD", *ci.groundGamma);
+                AddStates(record, ci.states, rhf.C_Alpha, mints->S, basis);
+                if (!ci.converged)
+                    record.status = RecordStatus::NotConverged;
+                break;
+            }
+            case Method::EOM_CCSD: {
+                Excited::ExcitedStateOptions options = excited;
+                if (!options.Requested())
+                    options.nRoots = 5;
+                const CC::EOM::CCSDStates cc = CC::EOM::EOM_EE_CCSD(rhf, *mints, Vnn, dipole ? &*dipole : nullptr,
+                                                                    options, &mThread, &mConsole);
+                if (mThread.ShouldStop())
+                    break;
+                AddCorrelation("E(CCSD correlation)", cc.E_CCSD - rhf.E_HF);
+                if (cc.groundGamma)
+                    AddMODensity("CCSD (Lambda, unrelaxed)", *cc.groundGamma);
+                AddStates(record, cc.states, rhf.C_Alpha, mints->S, basis);
+                if (!cc.converged)
                     record.status = RecordStatus::NotConverged;
                 break;
             }
@@ -804,6 +933,18 @@ namespace SCESS::Viewer {
                 break;
             }
             case Method::FCI: {
+                if (excited.Requested() || settings.densities) {
+                    const CI::CIStates ci = CI::FullCIStates(rhf, *mints, Vnn, dipole ? &*dipole : nullptr, excited,
+                                                             &mThread, &mConsole);
+                    if (mThread.ShouldStop())
+                        break;
+                    AddCorrelation("E(FCI correlation)", ci.groundEnergy - rhf.E_HF);
+                    if (ci.groundGamma)
+                        AddMODensity("FCI", *ci.groundGamma);
+                    if (excited.Requested())
+                        AddStates(record, ci.states, rhf.C_Alpha, mints->S, basis);
+                    break;
+                }
                 const CI::CI_Wfn ci = CI::CI(rhf, *mints, Vnn, -1, &mThread, &mConsole);
                 if (ci.E_CI.size() == 0)
                     break;
@@ -874,12 +1015,26 @@ namespace SCESS::Viewer {
             message << "; " << wfn.iterations << " macro-iterations";
         record.message = message.str();
 
-        //Whole occupations for the orbital list (the natural occupations are in the message)
-        const Eigen::VectorXi occupation = wfn.occupations.array().round().cast<int>();
+        //The final orbitals with their (fractional, for the active natural orbitals) occupations
         auto set = std::make_shared<OrbitalSet>();
-        set->spins = {MakeOrbitalSpin("", wfn.orbitalEnergies, occupation, wfn.C)};
+        set->spins = {MakeOrbitalSpin("", wfn.orbitalEnergies, wfn.occupations, wfn.C)};
         set->basis = basis;
         record.orbitals = std::move(set);
+
+        const Excited::ExcitedStateOptions excited = MakeExcitedOptions(settings);
+        if (excited.Requested() && !mThread.ShouldStop()) {
+            std::optional<std::array<Eigen::MatrixXd, 3> > dipole;
+            if (basis.HasShells())
+                dipole = Integrals::DipoleIntegrals(basis);
+            const MCSCF::CASStateSet states = MCSCF::CASStates(*mints, wfn, molecule.CalculateVnn(),
+                                                               dipole ? &*dipole : nullptr, excited, options,
+                                                               &mThread, &mConsole);
+            if (settings.densities)
+                AddDensity(record, "S0", Properties::FromMO(name + " lowest state", states.groundGamma, wfn.C,
+                                                            mints->S), basis);
+            AddStates(record, states.states, wfn.C, mints->S, basis);
+        } else if (settings.densities)
+            AddDensity(record, "S0", Properties::FromCAS(wfn, mints->S, name), basis);
     }
 
     void CalculationSession::RunF12(const CalculationSettings &settings, const Molecule &molecule,

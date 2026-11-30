@@ -45,6 +45,8 @@ namespace SCESS::Viewer {
                 ss << c.label << " = " << c.value << " Eh" << (c.partOfTotal ? "" : " (not in total)") << '\n';
             if (r.total)
                 ss << "E(Total) = " << *r.total << " Eh\n";
+            if (r.states)
+                Excited::Print(*r.states, ss);
             ss << "Status: " << RecordStatusName(r.status);
             if (!r.message.empty())
                 ss << " (" << r.message << ")";
@@ -369,6 +371,8 @@ namespace SCESS::Viewer {
 
         if (record.optimisation)
             DrawOptimisation(ctx, record);
+        if (record.states)
+            DrawExcitedStates(ctx, record);
 
         if (ImGui::Button("Copy all"))
             Widgets::CopyToClipboard(Describe(record));
@@ -386,6 +390,78 @@ namespace SCESS::Viewer {
                 ctx.SetMolecule(record.geometry, record.moleculeName);
             ImGui::EndDisabled();
         }
+    }
+
+    void ResultsPanel::DrawExcitedStates(ViewerContext &ctx, const CalculationRecord &record) {
+        const Excited::ExcitedStateSet &set = *record.states;
+        ImGui::SeparatorText("Excited states");
+        if (set.states.empty()) {
+            ImGui::TextDisabled("No excited states were found");
+            return;
+        }
+        const bool anyF = std::ranges::any_of(set.states, [](const Excited::ExcitedState &s) {
+            return s.oscillatorStrength.has_value();
+        });
+        if (ImGui::BeginTable("##states", anyF ? 6 : 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH |
+                                                       ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_ScrollY,
+                              {0.0f, std::min(ImGui::GetFrameHeightWithSpacing() * (float) (set.states.size() + 1.5f),
+                                              ImGui::GetFrameHeightWithSpacing() * 12.0f)})) {
+            ImGui::TableSetupScrollFreeze(0, 1);
+            ImGui::TableSetupColumn("State", ImGuiTableColumnFlags_WidthFixed);
+            ImGui::TableSetupColumn("omega / Eh", ImGuiTableColumnFlags_WidthFixed);
+            ImGui::TableSetupColumn("omega / eV", ImGuiTableColumnFlags_WidthFixed);
+            if (anyF)
+                ImGui::TableSetupColumn("f", ImGuiTableColumnFlags_WidthFixed);
+            ImGui::TableSetupColumn("Dominant configurations", ImGuiTableColumnFlags_WidthStretch);
+            ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed);
+            ImGui::TableHeadersRow();
+            for (const Excited::ExcitedState &state: set.states) {
+                ImGui::TableNextRow();
+                ImGui::TableNextColumn();
+                if (state.converged)
+                    ImGui::TextUnformatted(state.label.c_str());
+                else
+                    ImGui::TextColored(Theme::Colour::Warning, "%s*", state.label.c_str());
+                ImGui::PushFont(Theme::MonoFont(), 0.0f);
+                ImGui::TableNextColumn();
+                ImGui::Text("%.6f", state.omega);
+                ImGui::TableNextColumn();
+                ImGui::Text("%.3f", state.OmegaEV());
+                if (anyF) {
+                    ImGui::TableNextColumn();
+                    if (state.oscillatorStrength)
+                        ImGui::Text("%.4f", *state.oscillatorStrength);
+                    else
+                        ImGui::TextDisabled("-");
+                }
+                ImGui::PopFont();
+                ImGui::TableNextColumn();
+                std::string configurations;
+                for (const Excited::Configuration &c: state.dominant)
+                    configurations += (configurations.empty() ? "" : ", ") + c.label + " (" +
+                            std::to_string((int) std::round(100.0 * c.weight)) + "%)";
+                ImGui::TextUnformatted(configurations.c_str());
+                ImGui::TableNextColumn();
+                //The state's density and natural orbitals are in the Orbitals panel
+                const bool hasDensity = std::ranges::any_of(record.densities, [&](const DensityRecord &d) {
+                    return d.key == state.label;
+                });
+                ImGui::BeginDisabled(!hasDensity);
+                ImGui::PushID(state.label.c_str());
+                if (ImGui::SmallButton("Orbitals")) {
+                    ctx.showOrbitals = true;
+                    ImGui::SetWindowFocus(PanelName::ORBITALS);
+                }
+                ImGui::PopID();
+                ImGui::EndDisabled();
+                Widgets::ItemTooltip(hasDensity
+                                         ? "Its density and natural orbitals are in the Orbitals panel (choose "
+                                         "the state there)"
+                                         : "Turn on Densities in the setup to compute the state's density");
+            }
+            ImGui::EndTable();
+        }
+        ImGui::TextDisabled("Ground state E = %.10f Eh; * not converged", set.groundEnergy);
     }
 
     void ResultsPanel::DrawOptimisation(ViewerContext &ctx, const CalculationRecord &record) {

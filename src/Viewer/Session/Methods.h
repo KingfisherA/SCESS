@@ -42,7 +42,11 @@ namespace SCESS::Viewer {
         //Dirac-Coulomb correlated methods on a DHF reference
         DC_MP2,
         DC_CCSD,
-        DC_CCSD_T
+        DC_CCSD_T,
+        //Excited state methods on RHF (CalculationSettings::excited*)
+        CIS,
+        CISD,
+        EOM_CCSD
     };
     //
     struct ReferenceInfo {
@@ -76,6 +80,10 @@ namespace SCESS::Viewer {
                                 int casElectrons = 0, int casOrbitals = 0, int casRoot = 0);
     //CASCI or CASSCF
     bool IsMCSCF(Method method);
+    //Whether the method finds excited states (CalculationSettings::excitedRoots and excitedEmax)
+    bool IsExcitedStateMethod(Method method);
+    //Whether the method can compute one-particle densities (natural orbitals, density isosurfaces)
+    bool SupportsDensity(Reference reference, Method method);
     //
     //The reference a correlated method is built on: DHF for the Dirac-Coulomb methods, RHF for the others
     Reference RequiredReference(Method method);

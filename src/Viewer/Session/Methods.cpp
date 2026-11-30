@@ -116,6 +116,20 @@ namespace SCESS::Viewer {
                 Method::DC_CCSD_T, "DC-CCSD(T)", "Relativistic (Dirac-Coulomb)",
                 "DC-CCSD with the perturbative triples correction."
             },
+            MethodInfo{
+                Method::CIS, "CIS", "Excited states",
+                "Configuration interaction singles (spin adapted): singlet and/or triplet excited states of RHF."
+            },
+            MethodInfo{
+                Method::CISD, "CISD", "Excited states",
+                "Configuration interaction singles and doubles: the ground state and singlet and/or triplet "
+                "excited states."
+            },
+            MethodInfo{
+                Method::EOM_CCSD, "EOM-CCSD", "Excited states",
+                "Equation-of-motion CCSD excited states (spin orbitals), with the Lambda equations for the "
+                "densities and oscillator strengths. Memory grows as (2n)^4, so small molecules only."
+            },
         };
 
         //GetInfo indexes METHODS by the enum value
@@ -158,6 +172,18 @@ namespace SCESS::Viewer {
         if (method == Method::MP2_F12_Opt)
             return "MP2-F12 (opt.)";
         return GetInfo(method).name;
+    }
+
+    bool IsExcitedStateMethod(Method method) {
+        return method == Method::CIS || method == Method::CISD || method == Method::EOM_CCSD ||
+               method == Method::FCI || IsMCSCF(method);
+    }
+
+    bool SupportsDensity(Reference reference, Method method) {
+        if (method == Method::None)
+            return reference != Reference::DHF;
+        return method == Method::MP2 || method == Method::CCSD || method == Method::FCI ||
+               IsExcitedStateMethod(method);
     }
 
     bool IsMCSCF(Method method) {

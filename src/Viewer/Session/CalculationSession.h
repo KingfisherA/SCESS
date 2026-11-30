@@ -88,6 +88,13 @@ namespace SCESS::Viewer {
         int multiplicity = 0;
         //CASCI / CASSCF: the active space, the state, the active orbitals ("" for those after the inactive ones, or
         //1-based numbers of the starting orbitals, e.g. "5,6,7,8") and the CASSCF convergence
+        //One-particle densities: natural orbitals and density isosurfaces (the Lambda equations for CCSD)
+        bool densities = false;
+        //Excited states: the number of each spin (0 for none) and/or every state up to excitedEmax eV (0 for no
+        //limit), of the spins of excitedSpin (0 singlets, 1 triplets, 2 both; the CAS methods use the multiplicity)
+        int excitedRoots = 0;
+        double excitedEmax = 0.0;
+        int excitedSpin = 0;
         int casElectrons = 2;
         int casOrbitals = 2;
         int casRoot = 0;

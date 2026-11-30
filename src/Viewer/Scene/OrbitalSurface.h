@@ -1,6 +1,8 @@
 #pragma once
 //
+#include <filesystem>
 #include <memory>
+#include <string>
 #include <glm/vec3.hpp>
 //
 #include "Quantum/HF/SpinorGrid.h"
@@ -45,6 +47,13 @@ namespace SCESS::Viewer {
         //Starts generating the surface of an orbital. centre and radius describe the molecule (for the box).
         void Show(std::shared_ptr<const OrbitalSet> orbitals, int spin, int orbital,
                   const glm::vec3 &centre, float radius);
+        //Starts generating the surface of a density (or density difference) P over the basis set of basisSource:
+        //positive and negative lobes at +-isovalue
+        void ShowDensity(std::shared_ptr<const OrbitalSet> basisSource, std::shared_ptr<const Eigen::MatrixXd> P,
+                         std::string label, const glm::vec3 &centre, float radius);
+        //Writes what is shown (an orbital or a density; not a DHF spinor) on a cube grid around molecule.
+        //Returns false with the reason in error.
+        bool ExportCube(const std::filesystem::path &path, const Molecule &molecule, std::string &error) const;
         //Regenerates the current orbital after the settings changed. Only the surfaces are recalculated if the
         //grid is unchanged (e.g. a new isovalue).
         void Regenerate();
@@ -61,8 +70,11 @@ namespace SCESS::Viewer {
         [[nodiscard]] int GetSpin() const { return mSpin; }
         [[nodiscard]] int GetOrbital() const { return mOrbital; }
         [[nodiscard]] bool IsShowing(const OrbitalSet *orbitals, int spin, int orbital) const {
-            return mOrbitals.get() == orbitals && mSpin == spin && mOrbital == orbital;
+            return !mDensity && mOrbitals.get() == orbitals && mSpin == spin && mOrbital == orbital;
         }
+        [[nodiscard]] bool IsShowingDensity(const Eigen::MatrixXd *P) const { return mDensity && mDensity.get() == P; }
+        [[nodiscard]] bool IsDensity() const { return mDensity != nullptr; }
+        [[nodiscard]] const std::string &DensityLabel() const { return mDensityLabel; }
 
         [[nodiscard]] IsosurfaceSettings &Settings() { return mSettings; }
         //Half the side of the box the current surface is sampled in
@@ -78,6 +90,9 @@ namespace SCESS::Viewer {
 
         std::shared_ptr<const OrbitalSet> mOrbitals;
         int mSpin = 0, mOrbital = -1;
+        //Set when a density is shown (mOrbitals then only provides the basis set)
+        std::shared_ptr<const Eigen::MatrixXd> mDensity;
+        std::string mDensityLabel;
         glm::vec3 mMoleculeCentre{0.0f};
         float mMoleculeRadius = 1.0f;
 

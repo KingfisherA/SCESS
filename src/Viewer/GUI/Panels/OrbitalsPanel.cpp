@@ -1,6 +1,7 @@
 #include "Panels.h"
 //
 #include <algorithm>
+#include <cmath>
 #include <ImGui/imgui.h>
 //
 #include "Viewer/GUI/ImSpinner.h"
@@ -111,9 +112,32 @@ namespace SCESS::Viewer {
             return;
         }
 
-        const OrbitalSet &orbitals = *record->orbitals;
         ImGui::TextDisabled("#%u %s / %s on %s", record->id, record->Name().c_str(), record->basis.c_str(),
                             record->moleculeName.c_str());
+
+        // -- Orbital set: the reference's, or the natural orbitals of a density --
+        mOrbitalSet = std::clamp(mOrbitalSet, 0, (int) record->densities.size());
+        if (!record->densities.empty()) {
+            auto SetName = [&](int k) {
+                return k == 0
+                           ? std::string("Reference orbitals")
+                           : "Natural orbitals: " + record->densities[k - 1].key + " (" +
+                             record->densities[k - 1].label + ")";
+            };
+            ImGui::SetNextItemWidth(-1.0f);
+            if (ImGui::BeginCombo("##orbitalSet", SetName(mOrbitalSet).c_str())) {
+                for (int k = 0; k <= (int) record->densities.size(); k++)
+                    if (ImGui::Selectable(SetName(k).c_str(), k == mOrbitalSet)) {
+                        mOrbitalSet = k;
+                        mSpinTab = 0;
+                    }
+                ImGui::EndCombo();
+            }
+        }
+        const std::shared_ptr<const OrbitalSet> orbitalSet = mOrbitalSet == 0
+                                                                 ? record->orbitals
+                                                                 : record->densities[mOrbitalSet - 1].natural;
+        const OrbitalSet &orbitals = *orbitalSet;
 
         const bool geometryShown = record->geometry == ctx.session.GetMoleculePtr();
         if (!geometryShown) {
@@ -145,12 +169,13 @@ namespace SCESS::Viewer {
         const int nOrbitals = (int) spin.energies.size();
         const int homo = (int) spin.Homo(), lumo = (int) spin.Lumo();
 
-        const bool showingThis = surface.GetOrbitals().get() == &orbitals && surface.GetSpin() == mSpinTab;
+        const bool showingThis = !surface.IsDensity() && surface.GetOrbitals().get() == &orbitals &&
+                                 surface.GetSpin() == mSpinTab;
         const int current = showingThis ? surface.GetOrbital() : -1;
         auto ShowOrbital = [&](int orbital) {
             if (orbital < 0 || orbital >= nOrbitals)
                 return;
-            surface.Show(record->orbitals, mSpinTab, orbital, ctx.renderer.MoleculeCentre(),
+            surface.Show(orbitalSet, mSpinTab, orbital, ctx.renderer.MoleculeCentre(),
                          ctx.renderer.MoleculeRadius());
             ctx.renderer.Style().showIsosurface = true;
             mScrollToSelection = true;
@@ -192,6 +217,42 @@ namespace SCESS::Viewer {
                 ShowOrbital(current + 1);
         }
 
+        // -- Densities: total, difference from the ground state, and spin --
+        if (!record->densities.empty()) {
+            mDensity = std::clamp(mDensity, 0, (int) record->densities.size() - 1);
+            const DensityRecord &density = record->densities[mDensity];
+            ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.4f);
+            if (ImGui::BeginCombo("##density", density.key.c_str())) {
+                for (int k = 0; k < (int) record->densities.size(); k++)
+                    if (ImGui::Selectable(record->densities[k].key.c_str(), k == mDensity))
+                        mDensity = k;
+                ImGui::EndCombo();
+            }
+            Widgets::ItemTooltip(density.label.c_str());
+            auto ShowDensity = [&](Eigen::MatrixXd P, const std::string &label) {
+                surface.ShowDensity(record->orbitals, std::make_shared<const Eigen::MatrixXd>(std::move(P)), label,
+                                    ctx.renderer.MoleculeCentre(), ctx.renderer.MoleculeRadius());
+                ctx.renderer.Style().showIsosurface = true;
+            };
+            ImGui::SameLine();
+            if (ImGui::Button("Density"))
+                ShowDensity(density.total, density.key + " density");
+            const DensityRecord &ground = record->densities.front();
+            const bool canDiffer = mDensity > 0 && ground.key == "S0" &&
+                                   ground.total.rows() == density.total.rows();
+            ImGui::SameLine();
+            ImGui::BeginDisabled(!canDiffer);
+            if (ImGui::Button("Difference"))
+                ShowDensity(density.total - ground.total, density.key + " - S0 density");
+            ImGui::EndDisabled();
+            Widgets::ItemTooltip("This state's density minus the ground state's (blue: gained, red: lost)");
+            ImGui::SameLine();
+            ImGui::BeginDisabled(!density.spin);
+            if (ImGui::Button("Spin"))
+                ShowDensity(*density.spin, density.key + " spin density");
+            ImGui::EndDisabled();
+        }
+
         // -- Status --
         switch (surface.GetState()) {
             case OrbitalSurface::State::Generating:
@@ -208,7 +269,10 @@ namespace SCESS::Viewer {
                                    noun, surface.GetOrbital() + 1);
                 break;
             case OrbitalSurface::State::Ready:
-                if (showingThis)
+                if (surface.IsDensity())
+                    ImGui::TextColored(Theme::Colour::Success, "Showing the %s (%zu triangles)",
+                                       surface.DensityLabel().c_str(), surface.GetTriangleCount());
+                else if (showingThis)
                     ImGui::TextColored(Theme::Colour::Success, "Showing %s %d (%zu triangles)", noun, current + 1,
                                        surface.GetTriangleCount());
                 else
@@ -228,7 +292,7 @@ namespace SCESS::Viewer {
                               {0.0f, listHeight})) {
             ImGui::TableSetupScrollFreeze(0, 1);
             ImGui::TableSetupColumn(noun, ImGuiTableColumnFlags_WidthFixed);
-            ImGui::TableSetupColumn("Energy / Eh");
+            ImGui::TableSetupColumn(spin.natural ? "Natural orbital" : "Energy / Eh");
             ImGui::TableSetupColumn("Occ.", ImGuiTableColumnFlags_WidthFixed);
             ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed);
             ImGui::TableHeadersRow();
@@ -251,10 +315,17 @@ namespace SCESS::Viewer {
                     }
                     ImGui::TableNextColumn();
                     ImGui::PushFont(Theme::MonoFont(), 0.0f);
-                    ImGui::Text("%12.6f", spin.energies[i]);
+                    if (spin.natural)
+                        ImGui::TextDisabled("%12s", "-");
+                    else
+                        ImGui::Text("%12.6f", spin.energies[i]);
                     ImGui::PopFont();
                     ImGui::TableNextColumn();
-                    ImGui::Text("%d", spin.occupation[i]);
+                    const double n = spin.occupation[i];
+                    if (std::abs(n - std::round(n)) < 1e-6)
+                        ImGui::Text("%d", (int) std::round(n));
+                    else
+                        ImGui::Text("%.4f", n);
                     ImGui::TableNextColumn();
                     if (i == homo)
                         ImGui::TextColored(Theme::Colour::Warning, "HOMO");
@@ -263,7 +334,7 @@ namespace SCESS::Viewer {
                 }
             ImGui::EndTable();
         }
-        if (homo >= 0 && lumo >= 0) {
+        if (homo >= 0 && lumo >= 0 && !spin.natural) {
             const double gap = spin.energies[lumo] - spin.energies[homo];
             ImGui::TextDisabled("HOMO-LUMO gap: %.4f Eh (%.2f eV)", gap, gap * 27.211386246);
         }
