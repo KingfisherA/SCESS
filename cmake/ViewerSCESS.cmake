@@ -82,6 +82,16 @@ target_link_libraries(ViewerSCESS PRIVATE ViewerSCESSObjects)
 
 scess_copy_runtime_dlls(ViewerSCESS MESA)
 
+if(WIN32)
+  # The executable's icon, also used by GLFW for the window (Viewer/Platform/ViewerSCESS.rc;
+  # Scripts/MakeIco.ps1 makes Assets/Icon/SCESS.ico)
+  target_sources(ViewerSCESS PRIVATE ${SCESS_SRC_DIR}/Viewer/Platform/ViewerSCESS.rc)
+  set_source_files_properties(${SCESS_SRC_DIR}/Viewer/Platform/ViewerSCESS.rc PROPERTIES
+    INCLUDE_DIRECTORIES ${SCESS_ASSETS_DIR}/Icon
+    OBJECT_DEPENDS ${SCESS_ASSETS_DIR}/Icon/SCESS.ico
+  )
+endif()
+
 # ---- ViewerSCESS.app ------------------------------------------------------------------------------
 if(APPLE)
   add_executable(ViewerSCESSApp MACOSX_BUNDLE EXCLUDE_FROM_ALL)
