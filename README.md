@@ -54,8 +54,7 @@ viewer to explore the solutions. It is made up of:
 # Building
 
 ## Prerequisites
-SCESS builds the Dahlia engine from source as part of its own build, so clone both repositories
-side by side (SCESS looks for `../Dahlia` by default):
+SCESS builds against an installed Dahlia engine. Clone both repositories side by side:
 
 ```sh
 git clone --recursive git@github.com:KingfisherA/SCESS.git
@@ -64,7 +63,19 @@ git clone --recursive git@github.com:KingfisherA/GraphicsEngine.git Dahlia
 
 If you cloned without `--recursive`, run `git submodule update --init --recursive` in each repository.
 
-You will also need:
+Build and install Dahlia first (see its README). It installs to `Dahlia/install` by default:
+
+```sh
+cd Dahlia
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release   # or Debug
+cmake --build build
+cmake --install build
+```
+
+SCESS finds it through the `DAHLIA_INSTALL_DIR` environment variable, or `-DSCESS_DAHLIA_INSTALL_DIR=...` when
+configuring, and otherwise in `../Dahlia/install`. Reinstall Dahlia after changing it; SCESS's next build picks it up.
+
+On Windows, see [Windows](#windows) below. You will also need:
 
 - CMake 3.24 or newer, Ninja and a C++20 compiler (Clang 18+ or Apple Clang)
 - Boost, fmt, LAPACK/LAPACKE, [Libxc](https://libxc.gitlab.io) and
@@ -90,16 +101,15 @@ SCESS always builds into `./build`:
 Scripts/Build.sh Release        # or Debug
 ```
 
-This runs CMake through `cmake.sh`, which adds Homebrew's packages to the search path and uses
-ccache when it is installed. The equivalent CMake commands are:
+This runs CMake through `cmake.sh`, which sets `DAHLIA_INSTALL_DIR` (if it is not set), adds Homebrew's packages to
+the search path and uses ccache when it is installed. The equivalent commands are:
 
 ```sh
-cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
-cmake --build build
+./cmake.sh -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+./cmake.sh --build build
 ```
 
 In VS Code, the CMake Tools extension uses the same `build` folder (see `.vscode/settings.json`).
-If Dahlia is somewhere other than `../Dahlia`, pass `-DSCESS_DAHLIA_DIR=/path/to/Dahlia`.
 
 Release builds of the quantum chemistry library are compiled for the build machine's CPU with link-time
 optimisation. For binaries that must run on other machines, configure with `-DSCESS_NATIVE_ARCH=OFF` (and
@@ -109,11 +119,65 @@ Each target is built into its own folder:
 
 | Output                              | Contents                                    |
 |-------------------------------------|---------------------------------------------|
-| `build/QuantumSCESS/`               | `libQuantumSCESS`                           |
+| `build/QuantumSCESS/`               | `libQuantumSCESS` (`QuantumSCESS.dll` on Windows) |
 | `build/SCESS/SCESS`                 | the command line driver                     |
 | `build/ViewerSCESS/ViewerSCESS`     | the graphical viewer                        |
 | `build/ViewerSCESS/ViewerSCESS.app` | the macOS app bundle (see below)            |
-| `build/Dahlia/`                     | `libDahlia`, built from `SCESS_DAHLIA_DIR`  |
+
+## Windows
+Windows ARM64 is built much as Dahlia is (see Dahlia's `WindowsPort.md`): Visual Studio 2026 with the MSVC ARM64
+build tools **and its C++ Clang Compiler for Windows component**, Ninja, vcpkg and the LunarG Vulkan SDK.
+Everything is compiled with clang-cl (with MSVC's headers, C++ library and runtime) and linked with lld-link:
+
+- SCESS
+- Dahlia and Space Visualiser
+- the vcpkg libraries, through the `arm64-windows-clangcl` triplet in `cmake/triplets`
+- the quantum chemistry libraries
+
+MSVC's own compiler needs over 13 GB of memory for libint2's engine header, in every source that uses it.
+
+The quantum chemistry libraries, which vcpkg does not have, are built from source once with
+`Scripts/Install-Dependencies.ps1` (about an hour; no administrator rights needed) into `C:\SCESSDeps\ARM64`, as
+static libraries:
+
+- libint2 2.13.1: the script builds its generator and generates the library up to a maximum angular momentum of 5
+  (first derivatives up to 4), so basis sets with i functions are refused. It fixes a generator bug that gives wrong
+  integrals on Windows (see `WindowsPort.md`).
+- Libxc 7.1.2.
+- OpenBLAS 0.3.34: BLAS, LAPACK and LAPACKE, with LAPACK from its C translation, so no Fortran compiler is needed.
+- libcint, the version `Scripts/Build_libcint.sh` pins.
+
+Every CMake command then goes through `./cmake.ps1`, which enters the developer shell and sets the environment up:
+
+- `DAHLIA_INSTALL_DIR`: the installed Dahlia, `..\Dahlia\install` unless already set (install it with Dahlia's
+  `./cmake.ps1 --install ./build`; Debug and Release can share it);
+- `VCPKG_ROOT`: Dahlia's vcpkg (`Libraries\vcpkg`) unless already set. `vcpkg.json` asks for Boost.Filesystem, fmt
+  and glm at the same baseline as Dahlia's, so Boost and glm match the ones Dahlia was built with;
+- `SCESS_DEPS_DIR`: the libraries above, `C:\SCESSDeps\ARM64` unless already set;
+- `VULKAN_SDK`: the version Dahlia pins (Dahlia's `Scripts\Install-VulkanSDK.ps1`);
+- `DH_MESA_DIR`: Mesa's software renderers (Dahlia's `Scripts\Install-Mesa.ps1`).
+
+It also fetches SCESS's submodules if they are missing. `DAHLIA_SOURCE_DIR` names Dahlia's source checkout, if it is
+not the install's parent folder.
+
+```powershell
+.\Scripts\Install-Dependencies.ps1                            # once
+./cmake.ps1 -S . -B build                                     # Release
+./cmake.ps1 -S . -B build-debug "-DCMAKE_BUILD_TYPE=Debug"
+./cmake.ps1 --build ./build '--' -j 3                         # -j 3 with 12 GB of memory
+./build/SCESS/SCESS.exe test
+./build/ViewerSCESS/ViewerSCESS.exe
+```
+
+On a machine without a GPU driver (e.g. a VM), configure with `-DSCESS_USE_MESA=ON` to copy Mesa's DLLs next to
+`ViewerSCESS.exe`: OpenGL then runs on llvmpipe, and Vulkan on lavapipe (registered by `Install-Mesa.ps1`). Every
+build copies the DLLs the executables need next to them: Dahlia's (`Dahlia.dll`, or `Dahliad.dll` in Debug) and
+`QuantumSCESS.dll`.
+
+On Windows the quantum chemistry library does not use link-time optimisation (`QuantumSCESS.dll` exports all its
+symbols, which needs the object files' symbol tables); `SCESS_NATIVE_ARCH` works as elsewhere.
+`ViewerSCESS.exe` has the SCESS icon, `Assets/Icon/SCESS.ico`, which `Scripts/MakeIco.ps1` makes from
+`SCESS Icon.png`.
 
 ## macOS app bundle
 ```sh
@@ -275,16 +339,21 @@ and so on) to `~/Library/Application Support/SCESS` (macOS), `~/.config/SCESS` (
 | `src/Resources`      | Asset lookup and the viewer's shaders (GLSL compiled to SPIR-V)       |
 | `Assets`             | Basis sets, molecules, periodic table data, fonts and icons           |
 | `cmake`              | The per-target CMake scripts and helpers                              |
+| `cmake.sh`, `cmake.ps1` | CMake wrappers for macOS/Linux and Windows                         |
+| `vcpkg.json`         | Windows dependencies from vcpkg                                       |
 | `Libraries`          | Git submodules: Eigen, cppitertools, nlohmann JSON, ImPlot and nfd    |
 | `Scripts`            | Build, package and icon scripts, plus the verification scripts        |
 
 The icon is drawn in `Assets/Icon/SCESS Icon.svg`. After changing it, run
 `Scripts/Generate_Icons.sh` (needs [Inkscape](https://inkscape.org)) to regenerate the splash
-screen image (`SCESS Icon.png`) and the macOS app icon (`SCESS Icon.icns`).
+screen image (`SCESS Icon.png`) and the macOS app icon (`SCESS Icon.icns`), then `Scripts/MakeIco.ps1` on
+Windows for the Windows icon (`SCESS.ico`).
 
 # Dependencies
+[Dahlia](https://github.com/KingfisherA/GraphicsEngine) (with Dear ImGui and SPIRV-Cross), built and installed
+separately.
+
 Built as part of SCESS:
-- [Dahlia](https://github.com/KingfisherA/GraphicsEngine) (with Dear ImGui and SPIRV-Cross)
 - [Eigen](https://gitlab.com/libeigen/eigen)
 - [cppitertools](https://github.com/ryanhaining/cppitertools)
 - [nlohmann JSON](https://github.com/nlohmann/json)
@@ -292,7 +361,8 @@ Built as part of SCESS:
 - [nativefiledialog](https://github.com/mlabbe/nativefiledialog)
 - ImSpinner
 
-Installed separately: Boost, fmt, LAPACK/LAPACKE, Libxc, Libint2, libcint, GLFW, GLEW, GLM and FreeType.
+Installed separately: Boost, fmt, LAPACK/LAPACKE, Libxc, Libint2, libcint, GLFW, GLEW, GLM and FreeType (on
+Windows: vcpkg, `Scripts/Install-Dependencies.ps1` and Dahlia's vcpkg).
 
 # Warnings
 - This software is missing references to some of the modified code it uses. This will be fixed soon.
