@@ -18,5 +18,5 @@ scess_target_defaults(SCESS)
 
 target_link_libraries(SCESS PRIVATE
   QuantumSCESS
-  DahliaTools
+  Dahlia::DahliaTools
 )

@@ -9,8 +9,9 @@ foreach(FILE Eigen/Eigen cppitertools/cppitertools/range.hpp JSON/include/nlohma
 endforeach()
 
 # ---- ImPlot ---------------------------------------------------------------------------------------
-# Only ImGui's headers are needed: its symbols are resolved from libDahlia at link time, so ImPlot
-# shares Dahlia's ImGui context rather than getting a second copy of ImGui.
+# Only ImGui's headers are needed here: its symbols come from Dahlia's ImGui library, which the
+# viewer links. The viewer points that ImGui at Dahlia's context (GRAPHICS_APP_INIT_IMGUI_CTX), so
+# ImPlot draws into the same one.
 set(IMPLOT_DIR ${CMAKE_CURRENT_SOURCE_DIR}/ImPlot)
 add_library(ImPlot STATIC
   ${IMPLOT_DIR}/implot.cpp
@@ -18,7 +19,7 @@ add_library(ImPlot STATIC
 )
 target_include_directories(ImPlot
   PUBLIC ${IMPLOT_DIR}
-  PRIVATE $<TARGET_PROPERTY:ImGui,INTERFACE_INCLUDE_DIRECTORIES>
+  PRIVATE $<TARGET_PROPERTY:Dahlia::ImGui,INTERFACE_INCLUDE_DIRECTORIES>
 )
 set_target_properties(ImPlot PROPERTIES
   CXX_STANDARD 20

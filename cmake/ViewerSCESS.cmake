@@ -54,10 +54,13 @@ add_library(ViewerSCESSObjects OBJECT
   ${SCESS_SRC_DIR}/Viewer/Isosurfaces/Isosurfaces.h
 )
 scess_target_defaults(ViewerSCESSObjects)
+# ImGui is linked here too as the viewer calls it directly (the context is shared with Dahlia, see
+# GRAPHICS_APP_INIT_IMGUI_CTX in Viewer/Application/Application.cpp)
 target_link_libraries(ViewerSCESSObjects PUBLIC
   QuantumSCESS
-  Dahlia
-  DahliaTools
+  Dahlia::Dahlia
+  Dahlia::ImGui
+  Dahlia::DahliaTools
   ImPlot
   nfd
 )

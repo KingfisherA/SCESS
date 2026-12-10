@@ -149,7 +149,6 @@ scess_target_optimisations(QuantumSCESS)
 
 target_include_directories(QuantumSCESS PUBLIC
   ${SCESS_SRC_DIR}
-  ${DAHLIA_INCLUDE_DIR}
   ${SCESS_LIB_DIR}/cppitertools
   ${SCESS_LIB_DIR}/JSON/include
   ${SCESS_LIB_DIR}/Eigen
@@ -167,14 +166,15 @@ target_compile_definitions(QuantumSCESS
     EIGEN_USE_LAPACKE
 )
 
+# Dahlia's headers (Dahlia/Tools/*.h, Dahlia/Utilities/Memory.h) are used without linking libDahlia
 target_link_libraries(QuantumSCESS
   PUBLIC
     Boost::filesystem
     Libint2::cxx
     Libxc::xc
     fmt::fmt
+    Dahlia::DahliaTools
   PRIVATE
-    DahliaTools
     libcint::cint
     ${LIB_LAPACKE}
     ${LAPACK_LIBRARIES}

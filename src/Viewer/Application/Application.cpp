@@ -155,6 +155,11 @@ namespace SCESS::Viewer {
     }
 
     bool Application::OnInit() {
+        //The viewer's ImGui calls (and ImPlot's) go to the ImGui library linked into this executable: point it at
+        //Dahlia's context. Where libDahlia provides the only ImGui (a macOS build from Dahlia's source) this changes
+        //nothing.
+        GRAPHICS_APP_INIT_IMGUI_CTX
+
         //The viewport window is drawn here (with its overlay) rather than by GraphicsApp
         this->mRenderViewport = false;
         mWindow->SetSize(1280, 800);

@@ -1,14 +1,17 @@
 # Build script for SCESS (Schrödinger's Cat's Electronic System Solver)
 #
-#   cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
-#   cmake --build build
+#   ./cmake.sh -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+#   ./cmake.sh --build build
 #
 # Outputs, one folder per target:
 #   build/QuantumSCESS   libQuantumSCESS, the shared library with the quantum chemistry code
 #   build/SCESS          SCESS, the command line driver
 #   build/ViewerSCESS    ViewerSCESS, the graphical viewer
 #                        (macOS: ViewerSCESS.app via cmake --build build --target ViewerSCESSApp)
-#   build/Dahlia         libDahlia, the graphics engine (built from SCESS_DAHLIA_DIR)
+#
+# SCESS builds against an installed Dahlia graphics engine (cmake --install of Dahlia):
+# SCESS_DAHLIA_INSTALL_DIR, from the DAHLIA_INSTALL_DIR environment variable (cmake.sh sets it),
+# or ../Dahlia/install.
 
 # 3.24 for $<LINK_LIBRARY:FRAMEWORK,...> (also Dahlia's minimum)
 cmake_minimum_required(VERSION 3.24...4.0)
@@ -86,22 +89,21 @@ find_package(Libxc CONFIG REQUIRED)
 find_package(LAPACK REQUIRED)
 find_library(LIB_LAPACKE lapacke REQUIRED)
 
-# Dahlia is built as part of SCESS (in the same configuration), as its README recommends. This
-# provides the Dahlia, DahliaTools and ImGui targets and dahlia_compile_shaders(). Dahlia needs
-# glslc, GLFW, GLEW, GLM and FreeType (macOS: brew install shaderc glfw glew glm freetype).
-get_filename_component(SCESS_DAHLIA_DEFAULT_DIR "${PROJECT_SOURCE_DIR}/../Dahlia" REALPATH)
-set(SCESS_DAHLIA_DIR "${SCESS_DAHLIA_DEFAULT_DIR}" CACHE PATH "Dahlia graphics engine source checkout")
-if(NOT EXISTS "${SCESS_DAHLIA_DIR}/src/Dahlia/CMakeLists.txt")
-  message(FATAL_ERROR
-    "\"${SCESS_DAHLIA_DIR}\" is not a Dahlia source checkout (src/Dahlia/CMakeLists.txt is missing). "
-    "Clone Dahlia next to SCESS or specify one with -DSCESS_DAHLIA_DIR=...")
+# Dahlia, installed (cmake --install of Dahlia). This provides the Dahlia::Dahlia,
+# Dahlia::DahliaTools and Dahlia::ImGui targets and dahlia_compile_shaders() (which needs glslc).
+set(SCESS_DAHLIA_INSTALL_DIR "$ENV{DAHLIA_INSTALL_DIR}" CACHE PATH "Path to the installed Dahlia graphics engine")
+if(NOT SCESS_DAHLIA_INSTALL_DIR)
+  set(SCESS_DAHLIA_INSTALL_DIR "${PROJECT_SOURCE_DIR}/../Dahlia/install" CACHE PATH
+      "Path to the installed Dahlia graphics engine" FORCE)
 endif()
-message(STATUS "Building Dahlia from: ${SCESS_DAHLIA_DIR}")
-add_subdirectory("${SCESS_DAHLIA_DIR}" "${CMAKE_BINARY_DIR}/Dahlia")
-
-# DahliaTools keeps its include directory private; QuantumSCESS and SCESS use its headers
-# (Dahlia/Tools/*.h, Dahlia/Utilities/Memory.h) without linking libDahlia.
-set(DAHLIA_INCLUDE_DIR "${SCESS_DAHLIA_DIR}/src")
+get_filename_component(SCESS_DAHLIA_INSTALL_DIR "${SCESS_DAHLIA_INSTALL_DIR}" ABSOLUTE)
+find_package(Dahlia CONFIG PATHS "${SCESS_DAHLIA_INSTALL_DIR}" NO_DEFAULT_PATH)
+if(NOT Dahlia_FOUND)
+  message(FATAL_ERROR "Cannot find an installed Dahlia in \"${SCESS_DAHLIA_INSTALL_DIR}\". Install "
+                      "Dahlia (cmake --install of its build), "
+                      "and set DAHLIA_INSTALL_DIR or -DSCESS_DAHLIA_INSTALL_DIR=... to where it is.")
+endif()
+message(STATUS "Using Dahlia ${Dahlia_VERSION} from \"${Dahlia_DIR}\"")
 
 # Git submodules: ImPlot, nfd and the header only libraries
 add_subdirectory(Libraries)
