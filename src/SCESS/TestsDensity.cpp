@@ -198,6 +198,8 @@ int RunDensityTests() {
                       small.Size()));
     CheckValue("cube file values (relative, 6 significant figures)", maxDiff,
                0.0, 1e-5);
+    // Closed first: Windows does not remove a file that is still open
+    in.close();
     std::filesystem::remove(path);
   }
 

@@ -15,6 +15,9 @@
 #include <thread>
 #include <type_traits>
 #include <unsupported/Eigen/CXX11/Tensor>
+#ifdef _MSC_VER
+#include <intrin.h>
+#endif
 
 //Multithreaded evaluation of Eigen tensor expressions on a process-wide pool:
 //  Tensor4 t = Evaluate(a + b.shuffle(...));     evaluate into a new tensor
@@ -187,9 +190,13 @@ namespace SCESS {
 
     private:
         static void Pause() {
-#if defined(__aarch64__) || defined(_M_ARM64)
+#if defined(_MSC_VER) && defined(_M_ARM64)
+            __yield();
+#elif defined(_MSC_VER) && defined(_M_X64)
+            _mm_pause();
+#elif defined(__aarch64__)
             asm volatile("yield");
-#elif defined(__x86_64__) || defined(_M_X64)
+#elif defined(__x86_64__)
             __builtin_ia32_pause();
 #endif
         }

@@ -3,8 +3,13 @@
 #include <atomic>
 #include <fmt/format.h>
 #include <mutex>
-#include <sys/resource.h>
 #include <unordered_map>
+#ifdef _WIN32
+#include <windows.h>
+#include <psapi.h>
+#else
+#include <sys/resource.h>
+#endif
 #include <vector>
 
 //
@@ -61,6 +66,13 @@ namespace SCESS::Profile {
     }
     //
     size_t PeakResidentBytes() {
+#ifdef _WIN32
+        //The peak working set: the process's peak resident memory
+        PROCESS_MEMORY_COUNTERS counters{};
+        if (!GetProcessMemoryInfo(GetCurrentProcess(), &counters, sizeof(counters)))
+            return 0;
+        return (size_t) counters.PeakWorkingSetSize;
+#else
         rusage usage{};
         if (getrusage(RUSAGE_SELF, &usage) != 0)
             return 0;
@@ -69,6 +81,7 @@ namespace SCESS::Profile {
 #else
         //Linux reports kilobytes
         return (size_t) usage.ru_maxrss * 1024;
+#endif
 #endif
     }
     //
