@@ -1,5 +1,5 @@
 #!/bin/sh
-# CMake wrapper for macOS and Linux; every argument is passed through to cmake.
+# CMake wrapper for macOS and Linux (./cmake.ps1 on Windows); every argument is passed through to cmake.
 #
 # SCESS builds against an installed Dahlia (cmake --install of Dahlia), found through
 # DAHLIA_INSTALL_DIR: ../Dahlia/install unless it is already set.

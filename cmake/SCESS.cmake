@@ -20,3 +20,4 @@ target_link_libraries(SCESS PRIVATE
   QuantumSCESS
   Dahlia::DahliaTools
 )
+scess_copy_runtime_dlls(SCESS)

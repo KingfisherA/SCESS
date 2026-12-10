@@ -80,14 +80,7 @@ add_executable(ViewerSCESS)
 scess_target_defaults(ViewerSCESS)
 target_link_libraries(ViewerSCESS PRIVATE ViewerSCESSObjects)
 
-if(WIN32)
-  # Windows has no rpath: put the runtime DLLs next to the executable
-  add_custom_command(TARGET ViewerSCESS POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            $<TARGET_RUNTIME_DLLS:ViewerSCESS> $<TARGET_FILE_DIR:ViewerSCESS>
-    COMMAND_EXPAND_LISTS
-  )
-endif()
+scess_copy_runtime_dlls(ViewerSCESS MESA)
 
 # ---- ViewerSCESS.app ------------------------------------------------------------------------------
 if(APPLE)

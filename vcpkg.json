@@ -1,0 +1,16 @@
+{
+  "$schema": "https://raw.githubusercontent.com/microsoft/vcpkg-tool/main/docs/vcpkg.schema.json",
+  "name": "scess",
+  "version": "1.0.0",
+  "description": "Windows dependencies of SCESS from vcpkg: Boost (Algorithm, Math and Range; Preprocessor for libint2), fmt, and those the installed Dahlia package asks for (glm and Boost.Filesystem, used by its public headers). libint2, Libxc, OpenBLAS and libcint come from Scripts/Install-Dependencies.ps1. Used by cmake.ps1 with Dahlia's vcpkg; macOS uses Homebrew. Keep builtin-baseline the same as Dahlia's vcpkg.json, so glm and Boost match the versions Dahlia was built with.",
+  "builtin-baseline": "5cad5d02c2d9e42995c440b56e9a99a9e164fe05",
+  "dependencies": [
+    { "name": "boost-algorithm", "platform": "windows" },
+    { "name": "boost-filesystem", "platform": "windows" },
+    { "name": "boost-math", "platform": "windows" },
+    { "name": "boost-preprocessor", "platform": "windows" },
+    { "name": "boost-range", "platform": "windows" },
+    { "name": "fmt", "platform": "windows" },
+    { "name": "glm", "platform": "windows" }
+  ]
+}

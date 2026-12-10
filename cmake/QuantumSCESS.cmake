@@ -146,6 +146,9 @@ add_library(QuantumSCESS SHARED
 )
 scess_target_defaults(QuantumSCESS)
 scess_target_optimisations(QuantumSCESS)
+# The sources have no export annotations: export everything, as on macOS and Linux (MSVC exports
+# nothing from a DLL by default)
+set_target_properties(QuantumSCESS PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)
 
 target_include_directories(QuantumSCESS PUBLIC
   ${SCESS_SRC_DIR}
