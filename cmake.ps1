@@ -1,10 +1,17 @@
-# CMake wrapper for Windows. Runs cmake inside the Visual Studio ARM64 developer environment with
+# CMake wrapper for Windows. Runs cmake inside the Visual Studio developer environment with
 # SCESS's Windows dependencies set up; every argument is passed through to cmake.
 #
-#   ./cmake.ps1 -S . -B build                          # configure (Release, the default)
+#   ./cmake.ps1 -S . -B build                          # configure (Release, the default), ARM64
 #   ./cmake.ps1 -S . -B build-debug "-DCMAKE_BUILD_TYPE=Debug"
 #   ./cmake.ps1 --build ./build                        # build
 #   ./cmake.ps1 -S . -B build -DSCESS_USE_MESA=ON      # run the viewer's OpenGL on Mesa llvmpipe
+#
+#   ./cmake.ps1 -Arch x64 -S . -B build-x64            # x64 (AVX2)
+#   ./cmake.ps1 --build ./build-x64                    # the architecture is read from the build folder
+#
+# -Arch arm64|x64 picks the target architecture (default: the one an existing build folder was
+# configured for, otherwise arm64) and is taken out of the arguments given to cmake. On an ARM64
+# machine x64 is cross-compiled with the native clang-cl, and runs under emulation.
 #
 # SCESS builds against an installed Dahlia (cmake --install of Dahlia), found through the
 # DAHLIA_INSTALL_DIR environment variable. If it is not set, ..\Dahlia\install is used (Dahlia
@@ -46,14 +53,72 @@
 
 $ErrorActionPreference = 'Stop'
 
-# Only ARM64 for now, as Dahlia. x64 will use x64 / x64-windows-static-md / the -X64 Vulkan SDK.
-$Arch = 'arm64'
-$VcpkgTriplet = 'arm64-windows-clangcl'
-$VcpkgHostTriplet = 'arm64-windows-clangcl'
-$VulkanSdkArch = 'ARM64'
-
 $Root = $PSScriptRoot
-$CMakeArgs = @($args)
+
+# ---- Target architecture ----------------------------------------------------------------------------
+# -Arch arm64|x64, as Dahlia's cmake.ps1 (default: the architecture an existing build folder was
+# configured for, otherwise arm64). x64 code is compiled for CPUs with AVX2 (/arch:AVX2), against
+# Dahlia's x64 install (..\Dahlia\install-x64) and C:\SCESSDeps\X64 (Install-Dependencies.ps1
+# -Arch X64), with SCESS_NATIVE_ARCH off (AVX2 instead of the building machine's CPU).
+$ArchSettings = @{
+    arm64 = @{ VcpkgTriplet = 'arm64-windows-clangcl'; SdkArch = 'ARM64'; ClangTarget = 'aarch64-pc-windows-msvc'
+               SystemProcessor = 'ARM64'; CFlags = ''; DahliaInstallDir = 'install' }
+    x64   = @{ VcpkgTriplet = 'x64-windows-clangcl'; SdkArch = 'X64'; ClangTarget = 'x86_64-pc-windows-msvc'
+               SystemProcessor = 'AMD64'; CFlags = '/arch:AVX2'; DahliaInstallDir = 'install-x64' }
+}
+
+function Split-ArchArgument([object[]]$arguments) {
+    $arch = $null
+    $rest = @()
+    for ($i = 0; $i -lt $arguments.Count; $i++) {
+        $a = [string]$arguments[$i]
+        if ($a -eq '-Arch' -and $i + 1 -lt $arguments.Count) {
+            $arch = [string]$arguments[++$i]
+        } elseif ($a -match '^-Arch[:=](.+)$') {
+            $arch = $Matches[1]
+        } else {
+            $rest += $arguments[$i]
+        }
+    }
+    return @{ Arch = $arch; Args = $rest }
+}
+
+# The architecture an existing build folder was configured for (its vcpkg triplet): the folder of
+# --build and --install, or of -B when configuring again
+function Get-BuildFolderArch([object[]]$arguments) {
+    $folder = $null
+    if ($arguments.Count -ge 2 -and @('--build', '--install') -contains [string]$arguments[0]) {
+        $folder = [string]$arguments[1]
+    }
+    else {
+        for ($i = 0; $i -lt $arguments.Count; $i++) {
+            $arg = [string]$arguments[$i]
+            if ($arg -eq '-B' -and $i + 1 -lt $arguments.Count) { $folder = [string]$arguments[$i + 1] }
+            elseif ($arg -like '-B?*') { $folder = $arg.Substring(2) }
+        }
+    }
+    if (-not $folder) { return $null }
+    $cache = Join-Path $folder 'CMakeCache.txt'
+    if (-not (Test-Path $cache)) { return $null }
+    $line = Select-String -Path $cache -Pattern '^VCPKG_TARGET_TRIPLET:[A-Z]+=(.+)$' | Select-Object -First 1
+    if ($line -and $line.Matches[0].Groups[1].Value -match '^(arm64|x64)-') { return $Matches[1] }
+    return $null
+}
+
+$split = Split-ArchArgument @($args)
+$CMakeArgs = @($split.Args)
+$Arch = if ($split.Arch) { $split.Arch.ToLowerInvariant() } else { Get-BuildFolderArch $CMakeArgs }
+if (-not $Arch) { $Arch = 'arm64' }
+if (-not $ArchSettings.ContainsKey($Arch)) {
+    Write-Host "cmake.ps1: unknown architecture '$Arch' (use -Arch arm64 or -Arch x64)" -ForegroundColor Red
+    exit 1
+}
+$Settings = $ArchSettings[$Arch]
+$HostArch = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64' -or $env:PROCESSOR_ARCHITEW6432 -eq 'ARM64') { 'arm64' } else { 'x64' }
+$VcpkgTriplet = $Settings.VcpkgTriplet
+# Build tools vcpkg makes for itself run on this machine, so they are built natively
+$VcpkgHostTriplet = $ArchSettings[$HostArch].VcpkgTriplet
+$VulkanSdkArch = $Settings.SdkArch
 
 # Use the CMake on PATH now, before the VS environment prepends its own bundled copy, so configure
 # and build always run the same CMake.
@@ -83,24 +148,25 @@ function Invoke-Native([string]$exe, [object[]]$arguments) {
 }
 
 function Enter-DevShell {
-    if ($env:VSCMD_ARG_TGT_ARCH -eq $Arch -and (Get-Command cl.exe -ErrorAction SilentlyContinue)) {
-        return # Already in an ARM64 developer environment
+    if ($env:VSCMD_ARG_TGT_ARCH -eq $Arch -and $env:VSCMD_ARG_HOST_ARCH -eq $HostArch -and
+        (Get-Command cl.exe -ErrorAction SilentlyContinue)) {
+        return # Already in a developer environment for this architecture
     }
     $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
     if (-not (Test-Path $vswhere)) {
         throw 'Visual Studio is not installed (vswhere.exe not found).'
     }
-    $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.ARM64 `
-        -format json | ConvertFrom-Json | Select-Object -First 1
+    $component = if ($Arch -eq 'arm64') { 'Microsoft.VisualStudio.Component.VC.Tools.ARM64' } else { 'Microsoft.VisualStudio.Component.VC.Tools.x86.x64' }
+    $vs = & $vswhere -latest -products * -requires $component -format json | ConvertFrom-Json |
+        Select-Object -First 1
     if (-not $vs) {
-        throw 'No Visual Studio installation with the MSVC ARM64 build tools ' +
-              '(Microsoft.VisualStudio.Component.VC.Tools.ARM64) was found.'
+        throw "No Visual Studio installation with the MSVC $Arch build tools ($component) was found."
     }
     # VsDevCmd's own scripts call vswhere.exe from PATH
     $env:PATH = "$(Split-Path $vswhere);$env:PATH"
     Import-Module (Join-Path $vs.installationPath 'Common7\Tools\Microsoft.VisualStudio.DevShell.dll')
     Enter-VsDevShell -VsInstanceId $vs.instanceId -SkipAutomaticLocation `
-        -DevCmdArguments "-arch=$Arch -host_arch=$Arch -no_logo" | Out-Null
+        -DevCmdArguments "-arch=$Arch -host_arch=$HostArch -no_logo" | Out-Null
 }
 
 function Test-ConfigureCommand {
@@ -118,7 +184,7 @@ function Test-HasArg([string]$pattern) {
 try {
     # ---- Dahlia -----------------------------------------------------------------------------------
     if (-not $env:DAHLIA_INSTALL_DIR) {
-        $env:DAHLIA_INSTALL_DIR = Join-Path (Split-Path $Root) 'Dahlia\install'
+        $env:DAHLIA_INSTALL_DIR = Join-Path (Split-Path $Root) "Dahlia\$($Settings.DahliaInstallDir)"
     }
     $dahliaInstall = [System.IO.Path]::GetFullPath($env:DAHLIA_INSTALL_DIR)
     $env:DAHLIA_INSTALL_DIR = $dahliaInstall
@@ -202,6 +268,22 @@ try {
         }
         if (-not (Test-HasArg '^-DSCESS_DEPS_DIR[:=]')) {
             $extra += "-DSCESS_DEPS_DIR=$($depsDir -replace '\\', '/')"
+        }
+        if ($Arch -ne $HostArch) {
+            # The native clang-cl, compiling for the target architecture. CMAKE_SYSTEM_PROCESSOR is
+            # the target's only when CMAKE_SYSTEM_NAME is given.
+            if (-not (Test-HasArg '^-DCMAKE_C_COMPILER_TARGET[:=]')) { $extra += "-DCMAKE_C_COMPILER_TARGET=$($Settings.ClangTarget)" }
+            if (-not (Test-HasArg '^-DCMAKE_CXX_COMPILER_TARGET[:=]')) { $extra += "-DCMAKE_CXX_COMPILER_TARGET=$($Settings.ClangTarget)" }
+            if (-not (Test-HasArg '^-DCMAKE_SYSTEM_NAME[:=]')) { $extra += '-DCMAKE_SYSTEM_NAME=Windows' }
+            if (-not (Test-HasArg '^-DCMAKE_SYSTEM_PROCESSOR[:=]')) { $extra += "-DCMAKE_SYSTEM_PROCESSOR=$($Settings.SystemProcessor)" }
+        }
+        if ($Settings.CFlags) {
+            # Architecture flags (x64: /arch:AVX2) for every target, through the variables CMake
+            # initialises CMAKE_C_FLAGS and CMAKE_CXX_FLAGS from in a new build folder; they
+            # replace tuning for the building machine's CPU
+            $env:CFLAGS = ("$env:CFLAGS $($Settings.CFlags)").Trim()
+            $env:CXXFLAGS = ("$env:CXXFLAGS $($Settings.CFlags)").Trim()
+            if (-not (Test-HasArg '^-DSCESS_NATIVE_ARCH[:=]')) { $extra += '-DSCESS_NATIVE_ARCH=OFF' }
         }
         $CMakeArgs = $extra + $CMakeArgs
     }

@@ -11,9 +11,14 @@
 #
 # libint2 is a library generator: its compiler (build_libint) writes the integral code for the
 # chosen operators and angular momenta, which is then compiled. The generator needs GMP and Boost:
-# they are built with vcpkg (Dahlia's checkout) and the same clang-cl triplet as SCESS
-# (cmake/triplets/arm64-windows-clangcl.cmake), and only the generator uses them. libint2's source
-# needs a few changes to build with clang-cl: see Get-LibintSource below.
+# they are built with vcpkg (Dahlia's checkout) and the clang-cl triplet of the building machine
+# (cmake/triplets/<arch>-windows-clangcl.cmake), and only the generator uses them. The generator is
+# a build tool: it is always built for the building machine (ARM64 on an ARM64 machine, also when
+# the libraries are for x64), and the source it writes is the same for every architecture.
+# libint2's source needs a few changes to build with clang-cl: see Get-LibintSource below.
+#
+# -Arch X64 builds x64 libraries for CPUs with AVX2 (/arch:AVX2; OpenBLAS's Haswell kernels). On an
+# ARM64 machine the native ARM64 clang-cl cross-compiles them.
 #
 # The libraries are built without a default C runtime (/Zl), so Debug and Release builds of SCESS
 # can both link them: the program supplies its own runtime.
@@ -24,16 +29,17 @@
 #   C:\SCESSDeps\<Arch>\packages.txt   Installed versions
 #
 # cmake.ps1 finds them through SCESS_DEPS_DIR (default C:\SCESSDeps\<Arch>). Needs Visual Studio with
-# the MSVC ARM64 build tools and its Clang component, CMake, git, and Dahlia's source checkout (for
+# the MSVC build tools for the architecture (and for this machine's) and its Clang component, CMake, git, and Dahlia's source checkout (for
 # its vcpkg; or set VCPKG_ROOT). No administrator rights. Everything takes about an hour on 6 cores
 # (GMP for the generator 25 minutes, OpenBLAS 15, generating and compiling libint2 15); the work folder (C:\SCESSDeps\work-<Arch>) is kept if the script fails, and finished
 # steps are not repeated when it is run again. It is removed once everything is installed.
 #
 #   .\Scripts\Install-Dependencies.ps1
 #   .\Scripts\Install-Dependencies.ps1 -Jobs 4        # fewer parallel compiles (less memory)
+#   .\Scripts\Install-Dependencies.ps1 -Arch X64      # x64 (AVX2) libraries, in C:\SCESSDeps\X64
 #   .\Scripts\Install-Dependencies.ps1 -Uninstall
 param(
-    [ValidateSet('ARM64')]
+    [ValidateSet('ARM64', 'X64')]
     [string]$Arch = 'ARM64',
     [string]$InstallRoot = 'C:\SCESSDeps',
     [int]$Jobs = [Environment]::ProcessorCount,
@@ -46,9 +52,24 @@ $ProgressPreference = 'SilentlyContinue' # Invoke-WebRequest is very slow with p
 $RepoRoot = Split-Path $PSScriptRoot
 $dest = Join-Path $InstallRoot $Arch
 $work = Join-Path $InstallRoot "work-$Arch"
-$vsArch = @{ ARM64 = 'arm64' }[$Arch]
-$triplet = "$vsArch-windows-clangcl"
+$Arch = $Arch.ToUpperInvariant()
+$vsArch = @{ ARM64 = 'arm64'; X64 = 'x64' }[$Arch]
+$hostVsArch = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64' -or $env:PROCESSOR_ARCHITEW6432 -eq 'ARM64') { 'arm64' } else { 'x64' }
+# libint2's generator runs here, so it and its GMP and Boost are built for this machine
+$generatorTriplet = "$hostVsArch-windows-clangcl"
 $tripletDir = Join-Path $RepoRoot 'cmake\triplets'
+# Options of every library build for the target architecture: when cross-compiling, the native
+# clang-cl's target and the target processor (OpenBLAS picks its kernels from it)
+$targetOptions = @()
+if ($vsArch -ne $hostVsArch) {
+    $clangTarget = @{ arm64 = 'aarch64-pc-windows-msvc'; x64 = 'x86_64-pc-windows-msvc' }[$vsArch]
+    $targetOptions = @("-DCMAKE_C_COMPILER_TARGET=$clangTarget", "-DCMAKE_CXX_COMPILER_TARGET=$clangTarget",
+                       "-DCMAKE_ASM_COMPILER_TARGET=$clangTarget", # OpenBLAS's assembly kernels
+                       '-DCMAKE_SYSTEM_NAME=Windows', "-DCMAKE_SYSTEM_PROCESSOR=$(@{ arm64 = 'ARM64'; x64 = 'AMD64' }[$vsArch])")
+}
+# Compiler flags of the target: x64 code is for CPUs with AVX2
+$archFlags = @{ arm64 = @(); x64 = @('/arch:AVX2') }[$vsArch]
+$openblasTarget = @{ arm64 = 'ARMV8'; x64 = 'HASWELL' }[$vsArch]
 
 # Sources, checked against their SHA-256
 $libintVersion = '2.13.1'
@@ -125,22 +146,23 @@ function Restore-Environment {
     foreach ($entry in $savedEnv.GetEnumerator()) { Set-Item "env:$($entry.Key)" $entry.Value }
 }
 
-function Enter-DevShell {
+# Enters the developer environment for one target architecture (arm64 or x64), from a clean one
+function Enter-DevShell([string]$targetArch) {
+    Restore-Environment
     $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
     if (-not (Test-Path $vswhere)) { throw 'Visual Studio is not installed (vswhere.exe not found).' }
-    $toolsComponent = 'Microsoft.VisualStudio.Component.VC.Tools.ARM64'
+    $toolsComponent = if ($targetArch -eq 'arm64') { 'Microsoft.VisualStudio.Component.VC.Tools.ARM64' } else { 'Microsoft.VisualStudio.Component.VC.Tools.x86.x64' }
     $clangComponent = 'Microsoft.VisualStudio.Component.VC.Llvm.Clang'
     $vs = & $vswhere -latest -products * -requires $toolsComponent $clangComponent -format json |
         ConvertFrom-Json | Select-Object -First 1
     if (-not $vs) {
-        throw "No Visual Studio installation has both the MSVC $Arch build tools ($toolsComponent) and " +
+        throw "No Visual Studio installation has both the MSVC $targetArch build tools ($toolsComponent) and " +
               "the C++ Clang Compiler for Windows ($clangComponent)."
     }
     $env:PATH = "$(Split-Path $vswhere);$env:PATH"
     Import-Module (Join-Path $vs.installationPath 'Common7\Tools\Microsoft.VisualStudio.DevShell.dll')
-    $hostArch = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'arm64' } else { 'x64' }
     Enter-VsDevShell -VsInstanceId $vs.instanceId -SkipAutomaticLocation `
-        -DevCmdArguments "-arch=$vsArch -host_arch=$hostArch -no_logo" | Out-Null
+        -DevCmdArguments "-arch=$targetArch -host_arch=$hostVsArch -no_logo" | Out-Null
     foreach ($tool in 'dumpbin', 'clang-cl', 'ninja') {
         if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) { throw "$tool is not in the Visual Studio environment." }
     }
@@ -223,14 +245,16 @@ endif()'))
     return $dir
 }
 
-# Configures, builds and installs a CMake project with clang-cl (Release, Ninja)
+# Configures, builds and installs a CMake project with clang-cl (Release, Ninja). -ForHost builds
+# for this machine (libint2's generator), otherwise for the target architecture.
 function Invoke-CMakeBuild([string]$name, [string]$source, [string]$build, [string]$prefix,
-                           [string[]]$options, [string[]]$targets = @()) {
+                           [string[]]$options, [string[]]$targets = @(), [switch]$ForHost) {
     $log = Join-Path $work "$name.log"
     Write-Step "Building $name (log: $log)"
+    $archOptions = if ($ForHost) { @() } else { $targetOptions }
     Invoke-Native $cmake (@('-S', $source, '-B', $build, '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release',
         '-DCMAKE_C_COMPILER=clang-cl', '-DCMAKE_CXX_COMPILER=clang-cl',
-        "-DCMAKE_INSTALL_PREFIX=$prefix") + $options) -Log $log
+        "-DCMAKE_INSTALL_PREFIX=$prefix") + $archOptions + $options) -Log $log
     $buildArgs = @('--build', $build, '--parallel', $Jobs)
     if ($targets) { $buildArgs += @('--target') + $targets }
     Invoke-Native $cmake $buildArgs -Log $log
@@ -240,17 +264,19 @@ function Invoke-CMakeBuild([string]$name, [string]$source, [string]$build, [stri
 New-Item -ItemType Directory -Force $work | Out-Null
 $completed = $false
 try {
-    Enter-DevShell
+    # libint2's generator and what it needs are built for this machine first
+    Enter-DevShell $hostVsArch
 
     # Compiled without a default C runtime (/Zl): CMake's compiler checks link programs, which need
     # one, so this is added after project() through CMAKE_PROJECT_INCLUDE. C++ objects would also
     # record MSVC's runtime and iterator debug level (#pragma detect_mismatch) for the linker to
     # check: libint2's library has no C++ standard library types in its interface, so that is off.
+    # The target's architecture flags (x64: /arch:AVX2) are added there too.
     $crtNeutral = (Join-Path $work 'CrtNeutral.cmake') -replace '\\', '/'
     @(
         'add_compile_options(/Zl)',
         'add_compile_definitions(_ALLOW_ITERATOR_DEBUG_LEVEL_MISMATCH _ALLOW_RUNTIME_LIBRARY_MISMATCH)'
-    ) | Set-Content -Encoding ascii $crtNeutral
+    ) + @($archFlags | ForEach-Object { "add_compile_options($_)" }) | Set-Content -Encoding ascii $crtNeutral
 
     $stage = Join-Path $work 'stage' # every library's install prefix
     $versions = @()
@@ -263,9 +289,9 @@ try {
     }
     $vcpkgDir = Join-Path $work 'vcpkg'
     $vcpkgInstalled = Join-Path $vcpkgDir 'installed'
-    $generatorPrefix = Join-Path $vcpkgInstalled $triplet
+    $generatorPrefix = Join-Path $vcpkgInstalled $generatorTriplet
     if (-not (Test-Path "$vcpkgDir.done")) {
-        Write-Step "Building GMP and Boost for libint2's generator with vcpkg ($triplet; log: $vcpkgDir.log)"
+        Write-Step "Building GMP and Boost for libint2's generator with vcpkg ($generatorTriplet; log: $vcpkgDir.log)"
         New-Item -ItemType Directory -Force $vcpkgDir | Out-Null
         $baseline = (Get-Content -Raw (Join-Path $RepoRoot 'vcpkg.json') | ConvertFrom-Json).'builtin-baseline'
         [ordered]@{
@@ -277,7 +303,7 @@ try {
         } | ConvertTo-Json | Set-Content -Encoding ascii (Join-Path $vcpkgDir 'vcpkg.json')
         $env:VCPKG_DISABLE_METRICS = '1'
         Invoke-Native $vcpkgExe @('install', "--x-manifest-root=$vcpkgDir", "--x-install-root=$vcpkgInstalled",
-            "--overlay-triplets=$tripletDir", "--triplet=$triplet", "--host-triplet=$triplet") -Log "$vcpkgDir.log"
+            "--overlay-triplets=$tripletDir", "--triplet=$generatorTriplet", "--host-triplet=$generatorTriplet") -Log "$vcpkgDir.log"
         New-Item -ItemType File "$vcpkgDir.done" | Out-Null
     }
 
@@ -285,7 +311,7 @@ try {
     $eigenPrefix = Join-Path $work 'eigen'
     if (-not (Test-Path "$eigenPrefix.done")) {
         Invoke-CMakeBuild 'eigen' $eigenSource (Join-Path $work 'eigen-build') $eigenPrefix @(
-            '-DBUILD_TESTING=OFF', '-DEIGEN_BUILD_DOC=OFF', '-DEIGEN_BUILD_BLAS=OFF', '-DEIGEN_BUILD_LAPACK=OFF')
+            '-DBUILD_TESTING=OFF', '-DEIGEN_BUILD_DOC=OFF', '-DEIGEN_BUILD_BLAS=OFF', '-DEIGEN_BUILD_LAPACK=OFF') -ForHost
         New-Item -ItemType File "$eigenPrefix.done" | Out-Null
     }
     $prefixPath = "$($generatorPrefix -replace '\\', '/');$($eigenPrefix -replace '\\', '/')"
@@ -312,10 +338,13 @@ try {
             "-DCMAKE_PREFIX_PATH=$prefixPath", "-DMultiprecision_ROOT=$($generatorPrefix -replace '\\', '/')",
             "-DCMAKE_CXX_FLAGS_INIT=/FI$($compat -replace '\\', '/')", '-DHAVE_POSIX_MEMALIGN=1',
             '-DLIBINT2_ENABLE_MPFR=OFF', '-DBUILD_SHARED_LIBS=OFF', '-DBUILD_TESTING=OFF',
-            '-DLIBINT2_REQUIRE_CXX_API_COMPILED=OFF') + $libintOptions) @('libint-library-export')
+            '-DLIBINT2_REQUIRE_CXX_API_COMPILED=OFF') + $libintOptions) @('libint-library-export') -ForHost
         $export = Get-ChildItem $libintGenBuild -Filter "libint-$libintVersion*.tgz" | Select-Object -First 1
         if (-not $export) { throw "libint2's generator did not export the library source in $libintGenBuild" }
     }
+
+    # The libraries are built for the target architecture
+    if ($vsArch -ne $hostVsArch) { Enter-DevShell $vsArch }
 
     # ---- libint2: the library ---------------------------------------------------------------------
     $libintPrefix = Join-Path $stage 'libint'
@@ -349,15 +378,16 @@ try {
     $openblasPrefix = Join-Path $stage 'openblas'
     if (-not (Test-Path "$openblasPrefix.done")) {
         $source = Get-Source 'openblas' $openblasUrl $openblasSha256
-        # ARMV8: the baseline kernels, which run on every ARM64 CPU. Without a Fortran compiler,
-        # LAPACK is compiled from OpenBLAS's C translation of it (C_LAPACK).
+        # ARMV8: the baseline kernels, which run on every ARM64 CPU. HASWELL: the AVX2 kernels on
+        # x64. Without a Fortran compiler, LAPACK is compiled from OpenBLAS's C translation of it
+        # (C_LAPACK).
         Invoke-CMakeBuild 'openblas' $source (Join-Path $work 'openblas-build') $openblasPrefix @(
-            "-DCMAKE_PROJECT_INCLUDE=$crtNeutral", '-DTARGET=ARMV8', '-DBINARY=64', '-DNUM_THREADS=64',
+            "-DCMAKE_PROJECT_INCLUDE=$crtNeutral", "-DTARGET=$openblasTarget", '-DBINARY=64', '-DNUM_THREADS=64',
             '-DNOFORTRAN=ON', '-DC_LAPACK=ON', '-DBUILD_WITHOUT_LAPACK=OFF', '-DBUILD_LAPACK_DEPRECATED=ON',
             '-DBUILD_SHARED_LIBS=OFF', '-DBUILD_STATIC_LIBS=ON', '-DBUILD_TESTING=OFF', '-DBUILD_BENCHMARKS=OFF') @('openblas_static')
         New-Item -ItemType File "$openblasPrefix.done" | Out-Null
     }
-    $versions += "OpenBLAS $openblasVersion (ARMV8, C LAPACK; clang-cl)"
+    $versions += "OpenBLAS $openblasVersion ($openblasTarget, C LAPACK; clang-cl)"
 
     # ---- libcint ----------------------------------------------------------------------------------
     $cintPrefix = Join-Path $stage 'libcint'
