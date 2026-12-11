@@ -16,6 +16,22 @@
 # 3.24 for $<LINK_LIBRARY:FRAMEWORK,...> (also Dahlia's minimum)
 cmake_minimum_required(VERSION 3.24...4.0)
 
+# ---- Compiler: Clang only -------------------------------------------------------------------------
+# SCESS is compiled with Clang on every platform, as Dahlia: AppleClang on macOS, clang-cl on Windows
+# (cmake.ps1 selects it) and clang on Linux. On Linux clang is selected here, before project(), unless
+# a compiler is given with -DCMAKE_<LANG>_COMPILER; CC and CXX in the environment are ignored. Any
+# other compiler is an error (below).
+if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux" AND NOT CMAKE_TOOLCHAIN_FILE)
+  if(NOT DEFINED CMAKE_C_COMPILER)
+    find_program(SCESS_CLANG clang REQUIRED)
+    set(CMAKE_C_COMPILER ${SCESS_CLANG})
+  endif()
+  if(NOT DEFINED CMAKE_CXX_COMPILER)
+    find_program(SCESS_CLANGXX clang++ REQUIRED)
+    set(CMAKE_CXX_COMPILER ${SCESS_CLANGXX})
+  endif()
+endif()
+
 # Release unless a build type is given. Set before project(), which makes single configuration
 # MSVC builds Debug otherwise.
 if(NOT DEFINED CMAKE_BUILD_TYPE AND NOT DEFINED ENV{CMAKE_BUILD_TYPE})
@@ -27,6 +43,17 @@ if(APPLE)
   # nfd's macOS file dialog is Objective-C
   enable_language(OBJC)
 endif()
+
+# Clang (Clang, AppleClang or clang-cl) for every language
+foreach(LANG C CXX)
+  if(NOT CMAKE_${LANG}_COMPILER_ID MATCHES "Clang")
+    message(FATAL_ERROR "SCESS must be compiled with Clang, but the ${LANG} compiler is "
+                        "${CMAKE_${LANG}_COMPILER_ID} (${CMAKE_${LANG}_COMPILER}). Use ./cmake.sh (macOS, Linux) or "
+                        "./cmake.ps1 (Windows), or pass -DCMAKE_C_COMPILER=clang "
+                        "-DCMAKE_CXX_COMPILER=clang++. "
+                        "If this build directory was configured with another compiler, delete it first.")
+  endif()
+endforeach()
 
 # ---- Build type -----------------------------------------------------------------------------------
 get_property(SCESS_MULTI_CONFIG GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
