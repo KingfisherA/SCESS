@@ -212,6 +212,28 @@ symbols, which needs the object files' symbol tables); `SCESS_NATIVE_ARCH` works
 `ViewerSCESS.exe` has the SCESS icon, `Assets/Icon/SCESS.ico`, which `Scripts/MakeIco.ps1` makes from
 `SCESS Icon.png`.
 
+### Installers
+`--target package` makes an installer with [Inno Setup](https://jrsoftware.org/isinfo.php) 6.7 or later
+(`winget install JRSoftware.InnoSetup`), for the build's architecture. It is made from a Release build with
+`SCESS_NATIVE_ARCH` off, so that the quantum chemistry code runs on any CPU of the architecture (x64 builds have it
+off already, and use AVX2):
+
+```powershell
+./cmake.ps1 -S . -B build-arm64-package -DSCESS_NATIVE_ARCH=OFF   # ARM64
+./cmake.ps1 --build ./build-arm64-package --target package '--' -j 2   # build-arm64-package/SCESS-1.0.0-arm64-Setup.exe
+./cmake.ps1 -Arch x64 -S . -B build-x64                            # x64
+./cmake.ps1 --build ./build-x64 --target package '--' -j 2         # build-x64/SCESS-1.0.0-x64-Setup.exe
+```
+
+The installer puts `bin\ViewerSCESS.exe`, `SCESS.exe`, `QuantumSCESS.dll` and `Dahlia.dll` in Program Files, with
+the assets in `share\scess\Assets`, and can add `bin` to the PATH for the command line program. It installs the
+Microsoft Visual C++ Redistributable it carries (`vc_redist.<arch>.exe`, from Visual Studio) when the computer's
+runtime is missing or older than the one SCESS was built with. It never installs Mesa, even from a build configured
+with `SCESS_USE_MESA`: the viewer renders with the computer's own graphics driver, and the installer warns when there
+is no Vulkan driver. The x64 installer also warns on a processor without AVX2. Its wizard follows Windows' light or
+dark mode, with images that `Scripts/MakeInstallerImages.ps1` makes from the icon. See `cmake/SCESSInstaller.cmake`
+and `src/Viewer/Platform/Windows/Installer/SCESS.iss`.
+
 ## macOS app bundle
 ```sh
 Scripts/Build.sh Release --target ViewerSCESSApp

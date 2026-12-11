@@ -222,5 +222,122 @@ of memory (`LLVM ERROR: out of memory`) on the coupled cluster sources.
 - **Maximum angular momentum 5**. Higher needs `LIBINT2_MAX_AM` raised in
   `Install-Dependencies.ps1`. The generated library grows quickly, and so do its compile time
   and memory.
-- **x64**: `Install-Dependencies.ps1` and `cmake.ps1` are ARM64 only for now. x64 needs an
-  `x64-windows-clangcl` triplet and an architecture switch, when Dahlia has one.
+
+## Windows x64 (December 2026)
+
+Everything is compiled with clang-cl for **CPUs with AVX2** (`/arch:AVX2`). On the ARM64 VM the
+native ARM64 clang-cl cross-compiles, and the x64 programs run under emulation.
+
+```powershell
+.\Scripts\Install-Dependencies.ps1 -Arch X64 -Jobs 4   # C:\SCESSDeps\X64, about 45 minutes
+./cmake.ps1 -Arch x64 -S . -B build-x64                 # against ..\Dahlia\install-x64
+./cmake.ps1 --build ./build-x64 '--' -j 2
+```
+
+- **`cmake.ps1 -Arch arm64|x64`**, as Dahlia's. For x64 it does the following:
+  - enters the x64 developer environment;
+  - uses Dahlia's x64 install, `C:\SCESSDeps\X64` and the `-X64` Vulkan SDK;
+  - sets the compiler target and the `CMAKE_SYSTEM_*` variables when cross-compiling;
+  - adds `/arch:AVX2` through `CFLAGS`/`CXXFLAGS`;
+  - turns off `SCESS_NATIVE_ARCH`, because AVX2 replaces tuning for the building machine.
+
+  `--build` reads the architecture from the build folder. The triplet `x64-windows-clangcl` (and
+  its `clang-cl-x64-toolchain.cmake`) is a copy of Dahlia's.
+- **`Install-Dependencies.ps1 -Arch X64`**:
+  - **libint2's generator** is a build tool. It, and its GMP and Boost, are always built for the
+    building machine (ARM64 here, with the `arm64-windows-clangcl` triplet). The source it
+    writes is the same for every architecture.
+  - **The four libraries are built for x64.** They are compiled with the native clang-cl and
+    `CMAKE_{C,CXX,ASM}_COMPILER_TARGET=x86_64-pc-windows-msvc` (OpenBLAS's assembly kernels
+    need the ASM target too), plus `CMAKE_SYSTEM_PROCESSOR=AMD64`.
+  - **`/arch:AVX2`** is added in `CrtNeutral.cmake`, with `/Zl`.
+  - **OpenBLAS** uses `TARGET=HASWELL`, its AVX2 kernels.
+  - Every library is `x86_64` (`llvm-readobj`).
+- **Build memory**: one coupled cluster source (`RCCSDT.cpp`) needs 3.7 GB with AVX2. Use `-j 2`
+  on a 12 GB machine (`-j 3` ran out of memory).
+
+Tests on the ARM64 VM, under x64 emulation (Release):
+
+| Test group | Result |
+|---|---|
+| `solvers`, `density`, `cas`, `excited` | 40, 32, 30 and 118 pass, as ARM64 |
+| `uff`, `structure` | 64 and 51 pass, as ARM64 |
+| Regression (`test`) | Every check before the QED group passes. The only failure is Kr DHF's placeholder reference (above), as ARM64 |
+| `qed` | 26 shown before an abort. The run ends with an uncaught `std::bad_alloc` in the HBr Dirac-Coulomb part (`MakeSpinorIntegrals`), so later output was lost from the buffer |
+| `io` | Ends with the exception from the missing PDB files, as ARM64 |
+
+The `std::bad_alloc` is the VM's memory, not wrong results. The VM has **no page file**, so only
+the 11.7 GB of RAM can be committed, and about 6.5 GB of that is already in use. The `qed` group
+peaks at 5.15 GB committed on ARM64, which just fits. On x64 it had reached 5.75 GB when the
+allocation failed. Every energy computed before that matches the references. The same HBr
+calculation from the command line (`SCESS DC_MP2 hbr.xyz x2c-SVPall --qed-vp uehling --qed-se fg`)
+completes, with DC-MP2 matching the reference. A page file, or more memory, should let the whole
+group run.
+
+The viewer was not run on x64: x64 Mesa's JIT stops with an illegal instruction under emulation
+(see Dahlia's `WindowsPort.md`).
+
+## Windows installers (December 2026)
+
+`./cmake.ps1 --build <build> --target package` makes an Inno Setup installer for the build's
+architecture: `SCESS-1.0.0-arm64-Setup.exe` and `SCESS-1.0.0-x64-Setup.exe`. It needs Inno Setup
+6.7 or later (`winget install JRSoftware.InnoSetup`), a Release build, and `SCESS_NATIVE_ARCH` off.
+With it on, `-mcpu=native`/`-march=native` would tie the quantum chemistry code to the CPU that
+built it. x64 builds already have it off; for ARM64 a separate folder was configured:
+
+```powershell
+./cmake.ps1 -S . -B build-arm64-package -DSCESS_NATIVE_ARCH=OFF
+./cmake.ps1 --build ./build-arm64-package --target package '--' -j 1
+./cmake.ps1 --build ./build-x64 --target package '--' -j 1
+```
+
+(`-j 2` ran out of memory on `RHF.cpp` and the coupled cluster sources on this 12 GB VM, while the x64 SV
+build was also running; `-j 1` built it in one go.)
+
+- **Install rules.** `cmake/SCESSPackaging.cmake` (the Linux packaging) is now included on Windows
+  too. It installs `bin\SCESS.exe`, `ViewerSCESS.exe` and the viewer's runtime DLLs
+  (`$<TARGET_RUNTIME_DLLS:ViewerSCESS>`: `QuantumSCESS.dll` and `Dahlia.dll`, never Mesa's), and
+  `share\scess\Assets`, which `Resources/AssetFolder.cpp` already finds from the executable's
+  folder.
+- **`cmake/SCESSInstaller.cmake`** finds `ISCC.exe` (`SCESS_ISCC`) and Visual Studio's
+  `vc_redist.<arch>.exe` (`SCESS_VC_REDIST`). The `package` target installs into
+  `<build>/Installer`, then runs ISCC on `src/Viewer/Platform/Windows/Installer/SCESS.iss`. In a
+  Debug or `SCESS_NATIVE_ARCH` build, or without Inno Setup or the redistributable, the target
+  stops with the reason.
+- **C++ runtime.** As in Space Visualiser's installer: the Visual C++ Redistributable SCESS was
+  built with (14.52.37029) is run silently before the files are copied, only when the version in
+  `HKLM\SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\<arch>` is missing or older. This is why
+  the installer needs administrator rights and installs for all users.
+- **GPU drivers.** No software renderer is installed. Setup warns when `System32\vulkan-1.dll` is
+  missing: the viewer can't start without it, though `SCESS.exe` can.
+- **x64 and AVX2.** The x64 installer warns, defaulting to No, on an x64 CPU without AVX2. Both
+  installers share one AppId.
+- **Other options.** The license page shows `LICENSE` (GPL 3). There are optional tasks for a
+  desktop shortcut and for adding `bin` to the machine's PATH, for `SCESS.exe`. The PATH entry is
+  removed on uninstall, or when reinstalling without the task. The Start menu shortcut opens
+  ViewerSCESS.
+- **Theme.** `WizardStyle=modern dynamic windows11`, with teal page tints in light and dark mode. A
+  panel on the Welcome and Finished pages shows the icon inside an atom's orbits, with SCESS's
+  full name. `Scripts/MakeInstallerImages.ps1` makes these images from `Assets/Icon/SCESS Icon.png`.
+
+Verified on the ARM64 VM:
+
+- Both installers build: arm64 is 35 MB, x64 is 42 MB.
+- The staged `SCESS.exe` (ARM64, `SCESS_NATIVE_ARCH=OFF`) passes `test solvers`.
+- A non-administrator copy of the ARM64 installer (only `PrivilegesRequired` changed) was installed
+  silently into a scratch folder:
+  - The log shows the runtime check skipped the redistributable, because 14.52.37029 is installed.
+  - The installed `SCESS.exe` found `share\scess\Assets` and computed water RHF/cc-pVDZ (-76.026808
+    hartrees).
+  - The silent uninstall removed everything.
+- Screenshots of the wizard in forced dark mode, including the license page, look right.
+
+Not tested here: the administrator installers themselves (they need a UAC prompt), the PATH task
+(it writes to the machine's environment), installing the redistributable on a machine without it,
+and the viewer on a real GPU driver.
+
+**`cmake.ps1` fix.** Configuring an existing build folder again without `-Arch` used to fall back
+to arm64, so `./cmake.ps1 -S . -B build-x64` rewrote an x64 folder's vcpkg triplet to arm64 and
+the next build linked x64 objects against ARM64 libraries. A configure now takes the architecture
+from the `-B` folder's cache, as `--build` and `--install` do (the same change is in Dahlia's and
+SCESS's `cmake.ps1`).
