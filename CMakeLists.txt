@@ -173,3 +173,9 @@ add_subdirectory(Libraries)
 include(QuantumSCESS)
 include(SCESS)
 include(ViewerSCESS)
+
+# ---- Packaging ------------------------------------------------------------------------------------
+# Linux: install rules and a Debian package (cmake --build <build> --target package)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND PROJECT_IS_TOP_LEVEL)
+  include(SCESSPackaging)
+endif()

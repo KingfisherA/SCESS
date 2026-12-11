@@ -52,14 +52,16 @@ namespace SCESS::Res {
             break;
         }
 
-        // 2-3. Assets inside the app bundle, next to the executable or in the working directory
+        // 2-4. Assets inside the app bundle, installed in <prefix>/share/scess (Linux packages, see
+        // cmake/SCESSPackaging.cmake), next to the executable or in the working directory
         if (!exeDir.empty()) {
             candidates.push_back(exeDir / ".." / "Resources" / "Assets");
+            candidates.push_back(exeDir / ".." / "share" / "scess" / "Assets");
             candidates.push_back(exeDir / "Assets");
         }
         candidates.emplace_back("./Assets");
 
-        // 4. The source tree's Assets folder
+        // 5. The source tree's Assets folder
 #ifdef SCESS_SOURCE_ASSETS_DIR
         candidates.emplace_back(SCESS_SOURCE_ASSETS_DIR);
 #endif

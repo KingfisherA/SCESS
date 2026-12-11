@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=SCESS
+Comment=Quantum chemistry calculations and molecular viewer
+Exec=ViewerSCESS
+Icon=scess
+Terminal=false
+Categories=Education;Science;Chemistry;

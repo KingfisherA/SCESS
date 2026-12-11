@@ -1,0 +1,78 @@
+# Install rules and Debian package for Linux, made by CPack. Included from the top level
+# CMakeLists.txt on Linux only.
+#
+#   ./cmake.sh -B build                              # Release by default
+#   cmake --build build --target package             # or: cd build && cpack
+#
+# makes build/scess_<version>_<arch>.deb:
+#
+#   /usr/bin/SCESS, /usr/bin/ViewerSCESS
+#   /usr/lib/scess/libQuantumSCESS.so                 private library, found through RUNPATH
+#   /usr/share/scess/Assets                           basis sets, fonts, molecules... (found by
+#                                                     Resources/AssetFolder.cpp from the executable's
+#                                                     location, so any prefix works)
+#   /usr/share/applications/scess.desktop and the icon
+#
+# libint2, Libxc and libcint are linked statically, so the package doesn't need them. It depends on
+# Dahlia's libdahlia package (Dahlia's cmake/DahliaPackaging.cmake); the other library
+# dependencies (OpenBLAS, LAPACKE, GTK, Boost...) are worked out from the binaries by
+# dpkg-shlibdeps. Package from a Release build, against a Release install of Dahlia.
+
+include(GNUInstallDirs)
+
+if(NOT CMAKE_BUILD_TYPE STREQUAL "Release")
+  message(STATUS "Debian packages: this is a ${CMAKE_BUILD_TYPE} build; package from a Release build")
+endif()
+
+# ---- Install rules --------------------------------------------------------------------------------
+set(SCESS_INSTALL_PRIVATE_LIBDIR ${CMAKE_INSTALL_LIBDIR}/scess)
+set_target_properties(SCESS ViewerSCESS PROPERTIES
+  INSTALL_RPATH "$ORIGIN/../${SCESS_INSTALL_PRIVATE_LIBDIR}")
+
+install(TARGETS SCESS ViewerSCESS RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+install(TARGETS QuantumSCESS LIBRARY DESTINATION ${SCESS_INSTALL_PRIVATE_LIBDIR})
+# The macOS and Windows icons are not needed
+install(DIRECTORY ${SCESS_ASSETS_DIR}/
+  DESTINATION ${CMAKE_INSTALL_DATADIR}/scess/Assets
+  PATTERN "*.icns" EXCLUDE
+  PATTERN "*.ico" EXCLUDE)
+install(FILES ${SCESS_SRC_DIR}/Viewer/Platform/Linux/scess.desktop
+  DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
+install(FILES "${SCESS_ASSETS_DIR}/Icon/SCESS Icon.png"
+  DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/512x512/apps RENAME scess.png)
+install(FILES "${SCESS_ASSETS_DIR}/Icon/SCESS Icon.svg"
+  DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps RENAME scess.svg)
+
+# ---- Package --------------------------------------------------------------------------------------
+set(SCESS_PACKAGE_MAINTAINER "Kingfishera" CACHE STRING
+  "Maintainer field of the Debian package, e.g. \"Name <email>\"")
+
+set(CPACK_GENERATOR DEB)
+set(CPACK_PACKAGE_NAME scess)
+set(CPACK_PACKAGE_VENDOR Kingfishera)
+set(CPACK_PACKAGE_VERSION ${PROJECT_VERSION})
+set(CPACK_PACKAGE_CONTACT "${SCESS_PACKAGE_MAINTAINER}")
+set(CPACK_PACKAGING_INSTALL_PREFIX /usr)
+set(CPACK_STRIP_FILES ON)
+set(CPACK_PACKAGE_DIRECTORY ${PROJECT_BINARY_DIR})
+set(CPACK_INSTALL_DEFAULT_DIRECTORY_PERMISSIONS
+  OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
+
+set(CPACK_DEBIAN_FILE_NAME DEB-DEFAULT)
+set(CPACK_DEBIAN_PACKAGE_RELEASE 1)
+set(CPACK_DEBIAN_PACKAGE_MAINTAINER "${SCESS_PACKAGE_MAINTAINER}")
+set(CPACK_DEBIAN_PACKAGE_SECTION science)
+set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
+# libDahlia is not part of this package: let dpkg-shlibdeps find it in the Dahlia install. It
+# belongs to no installed package there, so the libdahlia dependency is given below.
+set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS_PRIVATE_DIRS "${SCESS_DAHLIA_INSTALL_DIR}/${CMAKE_INSTALL_LIBDIR}")
+
+# libDahlia's SONAME changes with the minor version (0.x minors may break compatibility)
+string(REGEX MATCH "^([0-9]+)\\.([0-9]+)" _ "${Dahlia_VERSION}")
+math(EXPR SCESS_DAHLIA_NEXT_MINOR "${CMAKE_MATCH_2} + 1")
+set(CPACK_DEBIAN_PACKAGE_DEPENDS
+  "libdahlia (>= ${Dahlia_VERSION}), libdahlia (<< ${CMAKE_MATCH_1}.${SCESS_DAHLIA_NEXT_MINOR}~)")
+
+set(CPACK_DEBIAN_PACKAGE_DESCRIPTION "Quantum chemistry program and molecular viewer\nSCESS runs Hartree-Fock, DFT, correlated and relativistic (Dirac-Hartree-Fock)\ncalculations: SCESS from the command line, ViewerSCESS with a molecular viewer\nrendered with OpenGL or Vulkan by the Dahlia graphics engine.")
+
+include(CPack)
