@@ -8,6 +8,7 @@
 #   build/SCESS          SCESS, the command line driver
 #   build/ViewerSCESS    ViewerSCESS, the graphical viewer
 #                        (macOS: ViewerSCESS.app via cmake --build build --target ViewerSCESSApp)
+#   build/SCESS-<version>-<arch>.dmg   macOS disk image of the viewer (cmake --build build --target package)
 #
 # SCESS builds against an installed Dahlia graphics engine (cmake --install of Dahlia):
 # SCESS_DAHLIA_INSTALL_DIR, from the DAHLIA_INSTALL_DIR environment variable (cmake.sh and cmake.ps1
@@ -176,7 +177,9 @@ include(ViewerSCESS)
 
 # ---- Packaging ------------------------------------------------------------------------------------
 # Install rules, and cmake --build <build> --target package: a Debian package on Linux (CPack), an
-# installer on Windows (Inno Setup)
+# installer on Windows (Inno Setup), a disk image on macOS (dmgbuild)
 if((CMAKE_SYSTEM_NAME STREQUAL "Linux" OR WIN32) AND PROJECT_IS_TOP_LEVEL)
   include(SCESSPackaging)
+elseif(APPLE AND PROJECT_IS_TOP_LEVEL)
+  include(SCESSDmg)
 endif()

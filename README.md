@@ -243,6 +243,27 @@ This builds `build/ViewerSCESS/ViewerSCESS.app`, which has the SCESS icon and co
 folder and every non-system library it needs (including libDahlia and Homebrew's libraries), so it
 can be moved anywhere and started from Finder. The bundle is ad-hoc signed.
 
+### Disk image
+```sh
+Scripts/Build.sh Release --target package    # build/SCESS-1.0.0-arm64.dmg
+```
+
+This makes a disk image to install SCESS from. It opens on a window showing `SCESS.app` (the viewer
+app above, renamed) and a link to `Applications` to drag it onto, with the SCESS icon as the disk's
+icon. The command line driver is not included. The image is made by
+[dmgbuild](https://github.com/dmgbuild/dmgbuild), which needs no Finder, so it also works over SSH.
+A `dmgbuild` on `PATH` is used (or set `SCESS_DMGBUILD`). Otherwise the first `package` installs it
+into a Python virtual environment in `build/dmgbuild-venv`, which needs Python 3.11 or later
+(`brew install python`) and the network. See `cmake/SCESSDmg.cmake` and `cmake/MakeDmg.cmake`. The
+window's layout is in `src/Viewer/Platform/macOS/DMG/dmg_settings.py`, and its background is made
+by `Scripts/Generate_DmgBackground.sh` (needs Inkscape).
+
+With `SCESS_NATIVE_ARCH` on (the default), Release builds are compiled for the building Mac's CPU,
+so for an image to give to others, configure with `-DSCESS_NATIVE_ARCH=OFF`. The app is signed ad
+hoc, not with a Developer ID, and is not notarized. So macOS will not open it the first time it is
+opened from a downloaded image: allow it in System Settings > Privacy & Security ("Open Anyway"),
+or run `xattr -dr com.apple.quarantine /Applications/SCESS.app`.
+
 # Running
 ```sh
 ./build/ViewerSCESS/ViewerSCESS              # Metal on macOS, OpenGL elsewhere
