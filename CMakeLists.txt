@@ -175,7 +175,8 @@ include(SCESS)
 include(ViewerSCESS)
 
 # ---- Packaging ------------------------------------------------------------------------------------
-# Linux: install rules and a Debian package (cmake --build <build> --target package)
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND PROJECT_IS_TOP_LEVEL)
+# Install rules, and cmake --build <build> --target package: a Debian package on Linux (CPack), an
+# installer on Windows (Inno Setup)
+if((CMAKE_SYSTEM_NAME STREQUAL "Linux" OR WIN32) AND PROJECT_IS_TOP_LEVEL)
   include(SCESSPackaging)
 endif()

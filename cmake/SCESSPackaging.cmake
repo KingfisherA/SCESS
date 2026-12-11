@@ -1,5 +1,8 @@
-# Install rules and Debian package for Linux, made by CPack. Included from the top level
-# CMakeLists.txt on Linux only.
+# Install rules, and the packages made from them: a Debian package on Linux (CPack, below) and
+# installers on Windows (Inno Setup, cmake/SCESSInstaller.cmake). Included from the top level
+# CMakeLists.txt on Linux and Windows.
+#
+# Linux:
 #
 #   ./cmake.sh -B build                              # Release by default
 #   cmake --build build --target package             # or: cd build && cpack
@@ -17,25 +20,40 @@
 # Dahlia's libdahlia package (Dahlia's cmake/DahliaPackaging.cmake); the other library
 # dependencies (OpenBLAS, LAPACKE, GTK, Boost...) are worked out from the binaries by
 # dpkg-shlibdeps. Package from a Release build, against a Release install of Dahlia.
+#
+# Windows: bin\SCESS.exe and ViewerSCESS.exe with QuantumSCESS.dll and Dahlia.dll beside them
+# (Windows has no rpath), and share\scess\Assets; cmake/SCESSInstaller.cmake makes the installers.
 
 include(GNUInstallDirs)
 
 if(NOT CMAKE_BUILD_TYPE STREQUAL "Release")
-  message(STATUS "Debian packages: this is a ${CMAKE_BUILD_TYPE} build; package from a Release build")
+  message(STATUS "Packages: this is a ${CMAKE_BUILD_TYPE} build; package from a Release build")
 endif()
 
 # ---- Install rules --------------------------------------------------------------------------------
-set(SCESS_INSTALL_PRIVATE_LIBDIR ${CMAKE_INSTALL_LIBDIR}/scess)
-set_target_properties(SCESS ViewerSCESS PROPERTIES
-  INSTALL_RPATH "$ORIGIN/../${SCESS_INSTALL_PRIVATE_LIBDIR}")
-
 install(TARGETS SCESS ViewerSCESS RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
-install(TARGETS QuantumSCESS LIBRARY DESTINATION ${SCESS_INSTALL_PRIVATE_LIBDIR})
+if(WIN32)
+  # QuantumSCESS.dll and Dahlia.dll next to the executables. Only their own runtime DLLs are
+  # installed, never Mesa's (SCESS_USE_MESA copies those into the build folder only), so the
+  # installed viewer renders with the machine's own GPU driver.
+  install(FILES $<TARGET_RUNTIME_DLLS:ViewerSCESS> DESTINATION ${CMAKE_INSTALL_BINDIR})
+else()
+  set(SCESS_INSTALL_PRIVATE_LIBDIR ${CMAKE_INSTALL_LIBDIR}/scess)
+  set_target_properties(SCESS ViewerSCESS PROPERTIES
+    INSTALL_RPATH "$ORIGIN/../${SCESS_INSTALL_PRIVATE_LIBDIR}")
+  install(TARGETS QuantumSCESS LIBRARY DESTINATION ${SCESS_INSTALL_PRIVATE_LIBDIR})
+endif()
 # The macOS and Windows icons are not needed
 install(DIRECTORY ${SCESS_ASSETS_DIR}/
   DESTINATION ${CMAKE_INSTALL_DATADIR}/scess/Assets
   PATTERN "*.icns" EXCLUDE
   PATTERN "*.ico" EXCLUDE)
+
+if(WIN32)
+  include(SCESSInstaller)
+  return()
+endif()
+
 install(FILES ${SCESS_SRC_DIR}/Viewer/Platform/Linux/scess.desktop
   DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
 install(FILES "${SCESS_ASSETS_DIR}/Icon/SCESS Icon.png"
