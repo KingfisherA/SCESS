@@ -75,9 +75,10 @@ cmake --install build
 SCESS finds it through the `DAHLIA_INSTALL_DIR` environment variable, or `-DSCESS_DAHLIA_INSTALL_DIR=...` when
 configuring, and otherwise in `../Dahlia/install`. Reinstall Dahlia after changing it; SCESS's next build picks it up.
 
-On Windows, see [Windows](#windows) below. You will also need:
+On Windows, see [Windows](#windows) below; on Linux, see [Linux](#linux). You will also need:
 
-- CMake 3.24 or newer, Ninja and a C++20 compiler (Clang 18+ or Apple Clang)
+- CMake 3.24 or newer, Ninja and Clang with C++20 (Clang 18+ on Linux, Apple Clang on macOS, clang-cl on
+  Windows). Other compilers (GCC, MSVC's `cl`) are rejected when configuring
 - Boost, fmt, LAPACK/LAPACKE, [Libxc](https://libxc.gitlab.io) and
   [Libint2](https://github.com/evaleev/libint) (built with C++ support and installed with its CMake package)
 - [libcint](https://github.com/sunqm/libcint) 6.1.3 as a static library: `Scripts/Build_libcint.sh` builds it into
@@ -92,7 +93,8 @@ On macOS, with Homebrew:
 brew install cmake ninja boost fmt lapack libxc shaderc glfw glew glm freetype
 ```
 
-On Debian/Ubuntu, `sudo Scripts/Get_Packages.sh` installs everything except Libint2 and libcint.
+On Debian/Ubuntu, `sudo Scripts/Get_Packages.sh` installs everything except Libint2, Libxc and libcint, which
+`Scripts/Install-Dependencies.sh` builds (see [Linux](#linux)).
 
 ## Configure and build
 SCESS always builds into `./build`:
@@ -101,8 +103,11 @@ SCESS always builds into `./build`:
 Scripts/Build.sh Release        # or Debug
 ```
 
-This runs CMake through `cmake.sh`, which sets `DAHLIA_INSTALL_DIR` (if it is not set), adds Homebrew's packages to
-the search path and uses ccache when it is installed. The equivalent commands are:
+This runs CMake through `cmake.sh`, which sets `DAHLIA_INSTALL_DIR` (if it is not set), uses ccache when it is
+installed, and tells macOS from Linux: on macOS it adds Homebrew's packages to the search path, and on Linux it selects
+`clang` and `clang++`. Plain `cmake` also gets clang on Linux (`CMakeLists.txt` selects it unless a compiler is given
+with `-DCMAKE_<LANG>_COMPILER`, and stops if the compiler isn't Clang); a build directory configured with another
+compiler has to be deleted first. The equivalent commands are:
 
 ```sh
 ./cmake.sh -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
@@ -123,6 +128,34 @@ Each target is built into its own folder:
 | `build/SCESS/SCESS`                 | the command line driver                     |
 | `build/ViewerSCESS/ViewerSCESS`     | the graphical viewer                        |
 | `build/ViewerSCESS/ViewerSCESS.app` | the macOS app bundle (see below)            |
+
+## Linux
+Ubuntu (tested on 26.04, ARM64) is built as Dahlia is (see Dahlia's `UbuntuPort.md` and SCESS's `UbuntuPort.md`):
+
+```sh
+sudo Scripts/Get_Packages.sh                    # the distribution's packages (Dahlia's too)
+Scripts/Install-Dependencies.sh                 # libint2 (AM 6), Libxc 7.1.2 and libcint into ~/opt
+Scripts/Build.sh Release
+./build/SCESS/SCESS test
+```
+
+`Install-Dependencies.sh` builds the quantum chemistry libraries from source with Clang, as static libraries, about
+20 minutes on 6 cores (`--jobs 3`, the default, suits 8 GB of memory):
+
+- libint2 2.13.1, generated with a maximum angular momentum of 6 (`--max-am`), into `~/opt/libint2-am6`. Ubuntu's
+  `libint2-dev` (2.7) has no Gaussian-geminal integrals for the F12 methods. The prefix is `SCESS_LIBINT2_ROOT`'s
+  default on Linux (macOS's is `~/opt/libint2-am7`).
+- Libxc 7.1.2 into `~/opt/libxc` (`SCESS_LIBXC_ROOT`, searched first). Ubuntu has 5.2.3.
+- libcint through `Scripts/Build_libcint.sh` into `~/opt/libcint`.
+
+BLAS, LAPACK and LAPACKE come from OpenBLAS (`libopenblas-dev`, `liblapacke-dev`). The executables find
+`libQuantumSCESS.so` and `libDahlia.so` through their RPATH. Mesa's software renderers need no build option: Vulkan
+uses lavapipe when there is no GPU Vulkan driver, and `LIBGL_ALWAYS_SOFTWARE=1` puts OpenGL on llvmpipe.
+
+Debian package: `cmake --build build --target package` (CPack, `cmake/SCESSPackaging.cmake`) makes
+`build/scess_<version>_<arch>.deb` with `SCESS`, `ViewerSCESS`, `libQuantumSCESS.so` (in `/usr/lib/scess`), the
+assets (in `/usr/share/scess/Assets`, where the installed programs find them) and a desktop entry. It needs Dahlia's
+`libdahlia` package.
 
 ## Windows
 Windows ARM64 is built much as Dahlia is (see Dahlia's `WindowsPort.md`): Visual Studio 2026 with the MSVC ARM64
@@ -362,7 +395,8 @@ Built as part of SCESS:
 - ImSpinner
 
 Installed separately: Boost, fmt, LAPACK/LAPACKE, Libxc, Libint2, libcint, GLFW, GLEW, GLM and FreeType (on
-Windows: vcpkg, `Scripts/Install-Dependencies.ps1` and Dahlia's vcpkg).
+Windows: vcpkg, `Scripts/Install-Dependencies.ps1` and Dahlia's vcpkg; on Linux: the distribution's packages and
+`Scripts/Install-Dependencies.sh`).
 
 # Warnings
 - This software is missing references to some of the modified code it uses. This will be fixed soon.
