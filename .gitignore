@@ -52,3 +52,25 @@ CMakeFiles/
 .kdev4/
 .cache/
 *.DS_Store
+
+# Python caches
+__pycache__/
+*.py[cod]
+
+# Editor, IDE and OS files (the shared VS Code settings stay tracked)
+.vscode/*
+!.vscode/settings.json
+!.vscode/launch.json
+!.vscode/tasks.json
+!.vscode/extensions.json
+*.user
+*.suo
+*.VC.db
+*.VC.opendb
+ipch/
+*.swp
+Thumbs.db
+desktop.ini
+
+# Dear ImGui window layout, written when an app runs
+imgui.ini
