@@ -14,7 +14,7 @@
 #   /usr/share/scess/Assets                           basis sets, fonts, molecules... (found by
 #                                                     Resources/AssetFolder.cpp from the executable's
 #                                                     location, so any prefix works)
-#   /usr/share/applications/scess.desktop and the icon
+#   /usr/share/applications/scess.desktop, the icon and the AppStream metadata
 #
 # libint2, Libxc and libcint are linked statically, so the package doesn't need them. It depends on
 # Dahlia's libdahlia package (Dahlia's cmake/DahliaPackaging.cmake); the other library
@@ -56,6 +56,9 @@ endif()
 
 install(FILES ${SCESS_SRC_DIR}/Viewer/Platform/Linux/scess.desktop
   DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
+# AppStream metadata (software centres, and the Flatpak and AppImage packages in packaging/)
+install(FILES ${PROJECT_SOURCE_DIR}/packaging/io.github.kingfishera.SCESS.metainfo.xml
+  DESTINATION ${CMAKE_INSTALL_DATADIR}/metainfo)
 install(FILES "${SCESS_ASSETS_DIR}/Icon/SCESS Icon.png"
   DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/512x512/apps RENAME scess.png)
 install(FILES "${SCESS_ASSETS_DIR}/Icon/SCESS Icon.svg"
@@ -77,6 +80,13 @@ set(CPACK_INSTALL_DEFAULT_DIRECTORY_PERMISSIONS
   OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
 
 set(CPACK_DEBIAN_FILE_NAME DEB-DEFAULT)
+# The architecture built for, not the building machine's (dpkg --print-architecture, CPack's default):
+# they differ when cross-compiling (cmake.sh --arch x64 on an ARM64 machine)
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
+  set(CPACK_DEBIAN_PACKAGE_ARCHITECTURE amd64)
+elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64|ARM64)$")
+  set(CPACK_DEBIAN_PACKAGE_ARCHITECTURE arm64)
+endif()
 set(CPACK_DEBIAN_PACKAGE_RELEASE 1)
 set(CPACK_DEBIAN_PACKAGE_MAINTAINER "${SCESS_PACKAGE_MAINTAINER}")
 set(CPACK_DEBIAN_PACKAGE_SECTION science)

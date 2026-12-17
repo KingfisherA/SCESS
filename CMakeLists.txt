@@ -2,6 +2,7 @@
 #
 #   ./cmake.sh -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release    # macOS (./cmake.ps1 on Windows)
 #   ./cmake.sh --build build
+#   ./cmake.sh --arch x64 -S . -B build-x64 -G Ninja                # Linux x64 (AVX2), see cmake.sh
 #
 # Outputs, one folder per target:
 #   build/QuantumSCESS   libQuantumSCESS, the shared library with the quantum chemistry code
@@ -107,10 +108,17 @@ else()
   # Libint2 comes only from SCESS_LIBINT2_ROOT (the static build, lib/libint2.a), never from a system
   # install. Libint2_DIR is cleared first so a stale cached path (e.g. /usr/local) cannot win. On Linux,
   # Scripts/Install-Dependencies.sh builds it (angular momentum 6) into ~/opt/libint2-am6.
-  if(APPLE)
-    set(SCESS_LIBINT2_DEFAULT_ROOT "$ENV{HOME}/opt/libint2-am7")
+  # When cross-compiling (cmake.sh --arch x64 on an ARM64 machine), libint2, libcint and Libxc are
+  # looked for in ~/opt/<processor> (~/opt/x86_64: Install-Dependencies.sh --arch x64) instead of ~/opt.
+  if(CMAKE_SYSTEM_PROCESSOR STREQUAL CMAKE_HOST_SYSTEM_PROCESSOR)
+    set(SCESS_DEPS_DEFAULT_PREFIX "$ENV{HOME}/opt")
   else()
-    set(SCESS_LIBINT2_DEFAULT_ROOT "$ENV{HOME}/opt/libint2-am6")
+    set(SCESS_DEPS_DEFAULT_PREFIX "$ENV{HOME}/opt/${CMAKE_SYSTEM_PROCESSOR}")
+  endif()
+  if(APPLE)
+    set(SCESS_LIBINT2_DEFAULT_ROOT "${SCESS_DEPS_DEFAULT_PREFIX}/libint2-am7")
+  else()
+    set(SCESS_LIBINT2_DEFAULT_ROOT "${SCESS_DEPS_DEFAULT_PREFIX}/libint2-am6")
   endif()
   set(SCESS_LIBINT2_ROOT "${SCESS_LIBINT2_DEFAULT_ROOT}" CACHE PATH "Libint2 install prefix")
   unset(Libint2_DIR CACHE)
@@ -126,7 +134,7 @@ else()
 
   # libcint provides the spinor integrals for Dirac-Hartree-Fock. Like Libint2 it comes only from its static build
   # (Scripts/Build_libcint.sh), never from a system install or the copy bundled with PySCF.
-  set(SCESS_LIBCINT_ROOT "$ENV{HOME}/opt/libcint" CACHE PATH "libcint install prefix")
+  set(SCESS_LIBCINT_ROOT "${SCESS_DEPS_DEFAULT_PREFIX}/libcint" CACHE PATH "libcint install prefix")
   unset(SCESS_LIBCINT_INCLUDE_DIR CACHE)
   unset(SCESS_LIBCINT_LIBRARY CACHE)
   find_path(SCESS_LIBCINT_INCLUDE_DIR cint.h NO_DEFAULT_PATH PATHS "${SCESS_LIBCINT_ROOT}/include")
@@ -144,7 +152,7 @@ else()
   message(STATUS "Using libcint from: ${SCESS_LIBCINT_LIBRARY}")
   # Libxc: Scripts/Install-Dependencies.sh's build (Linux, ~/opt/libxc) when it is there, otherwise one found on
   # the usual paths (Homebrew's on macOS)
-  set(SCESS_LIBXC_ROOT "$ENV{HOME}/opt/libxc" CACHE PATH "Libxc install prefix (searched first)")
+  set(SCESS_LIBXC_ROOT "${SCESS_DEPS_DEFAULT_PREFIX}/libxc" CACHE PATH "Libxc install prefix (searched first)")
   find_package(Libxc CONFIG REQUIRED HINTS "${SCESS_LIBXC_ROOT}")
   message(STATUS "Using Libxc ${Libxc_VERSION} from: ${Libxc_DIR}")
   find_package(LAPACK REQUIRED)

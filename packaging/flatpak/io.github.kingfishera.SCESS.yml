@@ -1,0 +1,166 @@
+# Flatpak manifest for SCESS: ViewerSCESS (the command), with the SCESS command line program
+# (flatpak run --command=SCESS io.github.kingfishera.SCESS ...). Built from the working copies of
+# SCESS and Dahlia, which sit side by side (../Dahlia), by Scripts/Build_Flatpak.sh:
+#
+#   Scripts/Build_Flatpak.sh [--arch arm64|x64]
+#
+# libint2's library source is generated once (Scripts/Install-Dependencies.sh
+# --export-libint-source build-flatpak/libint-2.13.1-am6.tgz; Build_Flatpak.sh does this when it is
+# missing) and compiled here: generating it takes hours, and it is the same for every architecture.
+app-id: io.github.kingfishera.SCESS
+# The GNOME runtime (built on freedesktop 25.08) has GTK 3, for nfd's file dialogs
+runtime: org.gnome.Platform
+runtime-version: '49'
+sdk: org.gnome.Sdk
+# SCESS and Dahlia are compiled with Clang only
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.llvm21
+command: ViewerSCESS
+rename-desktop-file: scess.desktop
+rename-icon: scess
+finish-args:
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --share=ipc
+  - --device=dri
+  # nfd opens GtkFileChooserDialog directly rather than through the file chooser portal, so the
+  # molecules, basis sets and results the dialogs open and save must be reachable in the sandbox
+  - --filesystem=home
+build-options:
+  append-path: /usr/lib/sdk/llvm21/bin
+  prepend-ld-library-path: /usr/lib/sdk/llvm21/lib
+  env:
+    CC: clang
+    CXX: clang++
+cleanup:
+  - /include
+  - /lib/cmake
+  - /lib/pkgconfig
+  - /share/pkgconfig
+  - /share/eigen3
+  - /share/doc
+  - /bin/xc-*
+  - '*.a'
+  - '*.la'
+modules:
+  # Dahlia, with GLFW, glm and Boost.Filesystem
+  - ../../../Dahlia/packaging/flatpak/dahlia.yml
+
+  - name: fmt
+    buildsystem: cmake-ninja
+    builddir: true
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=Release
+      - -DBUILD_SHARED_LIBS=ON
+      - -DFMT_TEST=OFF
+      - -DFMT_DOC=OFF
+    sources:
+      - type: archive
+        url: https://github.com/fmtlib/fmt/releases/download/11.2.0/fmt-11.2.0.zip
+        sha256: 203eb4e8aa0d746c62d8f903df58e0419e3751591bb53ff971096eaa0ebd4ec3
+
+  # BLAS, LAPACK and LAPACKE in one library. DYNAMIC_ARCH picks the kernels for the CPU at run time.
+  # Built with GCC: its LAPACK is Fortran.
+  - name: openblas
+    buildsystem: simple
+    build-commands:
+      - make -j ${FLATPAK_BUILDER_N_JOBS} CC=gcc FC=gfortran DYNAMIC_ARCH=1 NO_STATIC=1 USE_OPENMP=0
+        NO_AFFINITY=1 NUM_THREADS=128 TARGET=$([ "$FLATPAK_ARCH" = x86_64 ] && echo HASWELL || echo ARMV8)
+      - make CC=gcc FC=gfortran NO_STATIC=1 PREFIX=${FLATPAK_DEST} install
+    sources:
+      - type: archive
+        url: https://github.com/OpenMathLib/OpenBLAS/releases/download/v0.3.30/OpenBLAS-0.3.30.tar.gz
+        sha256: 27342cff518646afb4c2b976d809102e368957974c250a25ccc965e53063c95d
+
+  # The static, position independent libraries SCESS links into libQuantumSCESS, built as
+  # Scripts/Install-Dependencies.sh builds them
+  - name: libxc
+    buildsystem: cmake-ninja
+    builddir: true
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=Release
+      - -DCMAKE_POSITION_INDEPENDENT_CODE=ON
+      - -DBUILD_SHARED_LIBS=OFF
+      - -DBUILD_TESTING=OFF
+      - -DENABLE_FORTRAN=OFF
+      - -DENABLE_PYTHON=OFF
+    sources:
+      - type: archive
+        url: https://gitlab.com/libxc/libxc/-/archive/7.1.2/libxc-7.1.2.tar.gz
+        sha256: c517ce61820ea8114664a4280b6a6bc74a4f22f1fd1ea4ddecd6df0caeeae4f4
+
+  - name: libcint
+    buildsystem: cmake-ninja
+    builddir: true
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=Release
+      - -DCMAKE_POSITION_INDEPENDENT_CODE=ON
+      - -DBUILD_SHARED_LIBS=OFF
+      - -DENABLE_STATIC=ON
+      - -DWITH_FORTRAN=OFF
+      - -DWITH_CINT2_INTERFACE=OFF
+    sources:
+      - type: archive
+        url: https://github.com/sunqm/libcint/archive/refs/tags/v6.1.3.tar.gz
+        sha256: e4d977d4aeb4d5b87639ea57a2d2f1d5c1001f3f94e480b08c297a6cbc186f27
+
+  # SCESS's own Eigen, which libint2's C++ interface is built with (its CMake package asks for it)
+  - name: eigen
+    buildsystem: cmake-ninja
+    builddir: true
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=Release
+      - -DBUILD_TESTING=OFF
+      - -DEIGEN_BUILD_DOC=OFF
+      - -DEIGEN_BUILD_BLAS=OFF
+      - -DEIGEN_BUILD_LAPACK=OFF
+      - -DEIGEN_BUILD_PKGCONFIG=OFF
+    sources:
+      - type: dir
+        path: ../../Libraries/Eigen
+        skip:
+          - .git
+
+  # libint2 2.13.1, angular momentum 6: the library source Install-Dependencies.sh generated
+  - name: libint2
+    buildsystem: simple
+    build-commands:
+      - cmake -S . -B _build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_POSITION_INDEPENDENT_CODE=ON
+        -DCMAKE_INSTALL_PREFIX=${FLATPAK_DEST} -DCMAKE_PREFIX_PATH=${FLATPAK_DEST}
+        -DBUILD_SHARED_LIBS=OFF -DBUILD_TESTING=OFF -DLIBINT2_ENABLE_MPFR=OFF
+        -DLIBINT2_REQUIRE_CXX_API=ON -DLIBINT2_REQUIRE_CXX_API_COMPILED=OFF
+      - cmake --build _build -j ${FLATPAK_BUILDER_N_JOBS} --target int-static
+      - cmake --install _build
+    sources:
+      - type: archive
+        path: ../../build-flatpak/libint-2.13.1-am6.tgz
+
+  - name: scess
+    buildsystem: cmake-ninja
+    builddir: true
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=Release
+      - -DSCESS_DAHLIA_INSTALL_DIR=/app
+      - -DSCESS_LIBINT2_ROOT=/app
+      - -DSCESS_LIBCINT_ROOT=/app
+      - -DSCESS_LIBXC_ROOT=/app
+      - -DBLA_VENDOR=OpenBLAS
+      # OpenBLAS has LAPACKE in libopenblas: there is no separate liblapacke
+      - -DLIB_LAPACKE=/app/lib/libopenblas.so
+    build-options:
+      arch:
+        # The same x64 baseline as the other platforms' builds (cmake/toolchains/linux-x64-clang.cmake)
+        x86_64:
+          cflags: -march=x86-64-v3
+          cxxflags: -march=x86-64-v3
+    sources:
+      - type: dir
+        path: ../..
+        skip:
+          - .git
+          - build
+          - build-x64
+          - build-flatpak
+          - build-appimage-arm64
+          - build-appimage-x64
+          - Project Data

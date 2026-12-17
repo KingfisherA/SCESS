@@ -8,13 +8,19 @@
 #   Libxc     exchange-correlation functionals   v7.1.2 (Ubuntu 26.04 has 5.2.3; macOS and Windows use 7)
 #   libcint   spinor integrals (DHF)             v6.1.3, through Scripts/Build_libcint.sh
 #
-#   Scripts/Install-Dependencies.sh [--prefix <dir>] [--jobs <n>] [--max-am <n>] [--keep-work] [--uninstall]
+#   Scripts/Install-Dependencies.sh [--arch arm64|x64] [--prefix <dir>] [--jobs <n>] [--max-am <n>] [--keep-work]
+#                                   [--export-libint-source <file> [--libint-source-only]] [--uninstall]
 #
 # Installs into <prefix> (default ~/opt), where SCESS's CMakeLists.txt looks on Linux:
 #
 #   <prefix>/libint2-am<n>   libint2 (lib/libint2.a, CMake package) and the Eigen its C++ interface was built with
 #   <prefix>/libxc           Libxc (lib/libxc.a, CMake package)
 #   <prefix>/libcint         libcint (lib/libcint.a)
+#
+# --arch picks the architecture the libraries are built for (default: this machine's), as cmake.sh's --arch does for
+# SCESS. x64 is built with cmake/toolchains/linux-x64-clang.cmake (AVX2). On an ARM64 machine that cross-compiles,
+# and the default prefix is ~/opt/x86_64, where SCESS's CMakeLists.txt looks when cross-compiling (libint2's
+# generator still runs on this machine: the library source it writes is the same for every architecture).
 #
 # BLAS, LAPACK and LAPACKE come from the distribution (libopenblas-dev, liblapacke-dev). Sources are downloaded with
 # curl, wget or Python's urllib, and checked against their SHA-256. libint2's generator needs GMP's
@@ -24,26 +30,58 @@
 # source tarball, which is then compiled. With angular momentum 6 that is the long step (and needs memory: keep --jobs
 # low on a small machine; the default, 3, suits 8 GB). Finished steps are not repeated when the script is run again
 # after a failure; the work folder (<prefix>/scess-deps-work) is removed at the end unless --keep-work is given.
+#
+# --export-libint-source <file> also copies that generated source tarball to <file>. It is the same for every
+# architecture, and the Flatpak (packaging/flatpak) compiles it rather than generating it again. With
+# --libint-source-only nothing else is built or installed (only the Eigen libint2's generator needs).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-PREFIX="$HOME/opt"
+PREFIX=
+ARCH=
 JOBS=3
 MAX_AM=6
 KEEP_WORK=0
+EXPORT_LIBINT_SOURCE=
+LIBINT_SOURCE_ONLY=0
 UNINSTALL=0
 while [ $# -gt 0 ]; do
     case "$1" in
+        --arch) ARCH="$2"; shift 2 ;;
+        --arch=*) ARCH="${1#--arch=}"; shift ;;
         --prefix) PREFIX="$2"; shift 2 ;;
         --jobs) JOBS="$2"; shift 2 ;;
         --max-am) MAX_AM="$2"; shift 2 ;;
         --keep-work) KEEP_WORK=1; shift ;;
+        --export-libint-source) EXPORT_LIBINT_SOURCE="$2"; shift 2 ;;
+        --libint-source-only) LIBINT_SOURCE_ONLY=1; shift ;;
         --uninstall) UNINSTALL=1; shift ;;
-        -h|--help) sed -n '2,27p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,/^set -euo pipefail/p' "$0" | sed '$d'; exit 0 ;;
         *) echo "Unknown option: $1 (see --help)" >&2; exit 1 ;;
     esac
 done
 case "$MAX_AM" in [4-9]) ;; *) echo "--max-am must be between 4 and 9" >&2; exit 1 ;; esac
+if [ "$LIBINT_SOURCE_ONLY" = 1 ] && [ -z "$EXPORT_LIBINT_SOURCE" ]; then
+    echo "--libint-source-only needs --export-libint-source <file>" >&2
+    exit 1
+fi
+
+# The target architecture: x64 is built with the toolchain file (cross-compiling on an ARM64 machine)
+case "$(uname -m)" in
+    aarch64 | arm64) HOST_ARCH=arm64 ;;
+    x86_64 | amd64) HOST_ARCH=x64 ;;
+    *) HOST_ARCH="$(uname -m)" ;;
+esac
+ARCH="${ARCH:-$HOST_ARCH}"
+TOOLCHAIN=()
+case "$ARCH" in
+    x64) TOOLCHAIN=("-DCMAKE_TOOLCHAIN_FILE=$ROOT/cmake/toolchains/linux-x64-clang.cmake") ;;
+    arm64) [ "$HOST_ARCH" = arm64 ] || { echo "arm64 is only built on an ARM64 machine" >&2; exit 1; } ;;
+    *) echo "Unknown architecture '$ARCH' (use --arch arm64 or --arch x64)" >&2; exit 1 ;;
+esac
+if [ -z "$PREFIX" ]; then
+    if [ "$ARCH" = "$HOST_ARCH" ]; then PREFIX="$HOME/opt"; else PREFIX="$HOME/opt/x86_64"; fi
+fi
 mkdir -p "$PREFIX"
 PREFIX="$(cd "$PREFIX" && pwd)"
 
@@ -125,6 +163,7 @@ get_source() {
 }
 
 #   cmake_build <name> <source> <prefix or ""> [cmake options...] -- [targets...]
+# Built for the target architecture: pass "${TOOLCHAIN[@]}" among the options (the host's otherwise)
 cmake_build() {
     local name="$1" source="$2" prefix="$3"; shift 3
     local options=() targets=()
@@ -158,23 +197,29 @@ if [ ! -f "$WORK/eigen.done" ]; then
 fi
 
 # ---- Libxc ------------------------------------------------------------------------------------------------------
-if [ ! -f "$WORK/libxc.done" ]; then
+if [ "$LIBINT_SOURCE_ONLY" = 0 ] && [ ! -f "$WORK/libxc.done" ]; then
     get_source libxc "$LIBXC_URL" "$LIBXC_SHA256"
     step "Building Libxc $LIBXC_VERSION (log: $WORK/libxc.log)"
-    cmake_build libxc "$SOURCE_DIR" "$LIBXC_PREFIX" \
+    cmake_build libxc "$SOURCE_DIR" "$LIBXC_PREFIX" "${TOOLCHAIN[@]}" \
         -DBUILD_SHARED_LIBS=OFF -DBUILD_TESTING=OFF -DENABLE_FORTRAN=OFF -DENABLE_PYTHON=OFF --
     touch "$WORK/libxc.done"
 fi
 
 # ---- libcint ----------------------------------------------------------------------------------------------------
-if [ ! -f "$WORK/libcint.done" ]; then
+if [ "$LIBINT_SOURCE_ONLY" = 0 ] && [ ! -f "$WORK/libcint.done" ]; then
     step "Building libcint (Scripts/Build_libcint.sh; log: $WORK/libcint.log)"
     : >"$WORK/libcint.log"
-    run "$WORK/libcint.log" "$ROOT/Scripts/Build_libcint.sh" "$LIBCINT_PREFIX"
+    if [ ${#TOOLCHAIN[@]} -gt 0 ]; then
+        run "$WORK/libcint.log" env "CMAKE_TOOLCHAIN_FILE=${TOOLCHAIN[0]#-DCMAKE_TOOLCHAIN_FILE=}" \
+            "$ROOT/Scripts/Build_libcint.sh" "$LIBCINT_PREFIX"
+    else
+        run "$WORK/libcint.log" "$ROOT/Scripts/Build_libcint.sh" "$LIBCINT_PREFIX"
+    fi
     touch "$WORK/libcint.done"
 fi
 
 # ---- libint2: the generator, and the library source it writes ---------------------------------------------------
+# The generator is built for, and run on, this machine
 export_tarball() { find "$WORK/libint-generator-build" -maxdepth 1 -name "libint-$LIBINT_VERSION*.tgz" 2>/dev/null | head -n 1; }
 if [ -z "$(export_tarball)" ]; then
     get_source libint "$LIBINT_URL" "$LIBINT_SHA256"
@@ -183,6 +228,14 @@ if [ -z "$(export_tarball)" ]; then
         "-DCMAKE_PREFIX_PATH=$LIBINT_PREFIX" -DLIBINT2_ENABLE_MPFR=OFF -DBUILD_SHARED_LIBS=OFF -DBUILD_TESTING=OFF \
         -DLIBINT2_REQUIRE_CXX_API_COMPILED=OFF "${LIBINT_OPTIONS[@]}" -- libint-library-export
     [ -n "$(export_tarball)" ] || { echo "libint2's generator did not export the library source" >&2; exit 1; }
+fi
+if [ -n "$EXPORT_LIBINT_SOURCE" ]; then
+    cp "$(export_tarball)" "$EXPORT_LIBINT_SOURCE"
+    step "Copied libint2's generated source to $EXPORT_LIBINT_SOURCE"
+    if [ "$LIBINT_SOURCE_ONLY" = 1 ]; then
+        [ "$KEEP_WORK" = 1 ] || rm -rf "$WORK"
+        exit 0
+    fi
 fi
 
 # ---- libint2: the library ---------------------------------------------------------------------------------------
@@ -193,7 +246,7 @@ if [ ! -f "$WORK/libint-library.done" ]; then
     tar -xzf "$(export_tarball)" -C "$library_source" --strip-components=1
     files=$(find "$library_source/src" -name '*.cc' | wc -l)
     step "Compiling libint2's library ($files sources, $JOBS jobs; log: $WORK/libint-library.log)"
-    cmake_build libint-library "$library_source" "$LIBINT_PREFIX" \
+    cmake_build libint-library "$library_source" "$LIBINT_PREFIX" "${TOOLCHAIN[@]}" \
         "-DCMAKE_PREFIX_PATH=$LIBINT_PREFIX" -DBUILD_SHARED_LIBS=OFF -DBUILD_TESTING=OFF -DLIBINT2_ENABLE_MPFR=OFF \
         -DLIBINT2_REQUIRE_CXX_API=ON -DLIBINT2_REQUIRE_CXX_API_COMPILED=OFF -- int-static
     touch "$WORK/libint-library.done"

@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- AppStream metadata, installed to share/metainfo (cmake/SCESSPackaging.cmake) and used by the
+     Flatpak and AppImage packages -->
+<component type="desktop-application">
+  <id>io.github.kingfishera.SCESS</id>
+  <name>SCESS</name>
+  <summary>Quantum chemistry calculations and molecular viewer</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-only</project_license>
+  <developer id="io.github.kingfishera">
+    <name>Kingfishera</name>
+  </developer>
+  <description>
+    <p>
+      SCESS (Schrödinger's Cat's Electronic System Solver) runs quantum chemistry calculations on
+      molecules and shows the results in an interactive 3D viewer.
+    </p>
+    <ul>
+      <li>Hartree-Fock and density functional theory</li>
+      <li>Correlated methods, including explicitly correlated (F12) methods</li>
+      <li>Relativistic Dirac-Hartree-Fock calculations</li>
+      <li>Excited state methods</li>
+      <li>A molecule editor, and plots of orbitals and densities</li>
+    </ul>
+    <p>
+      The viewer is rendered with OpenGL or Vulkan by the Dahlia graphics engine. The command line
+      program, SCESS, runs the same calculations without the viewer.
+    </p>
+  </description>
+  <launchable type="desktop-id">io.github.kingfishera.SCESS.desktop</launchable>
+  <provides>
+    <binary>ViewerSCESS</binary>
+    <binary>SCESS</binary>
+  </provides>
+  <categories>
+    <category>Education</category>
+    <category>Science</category>
+    <category>Chemistry</category>
+  </categories>
+  <requires>
+    <display_length compare="ge">768</display_length>
+  </requires>
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+  </supports>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="1.0.0" date="2026-12-13"/>
+  </releases>
+</component>

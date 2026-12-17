@@ -162,6 +162,65 @@ Checked:
   (SVGA3D) and Vulkan (lavapipe), and closed with exit code 0.
 - **Not tried:** installing with `apt` (no root access).
 
+## x64 builds
+
+Following Dahlia's x64 builds (Dahlia's `UbuntuPort.md`), SCESS builds for Linux x64 with AVX2 as
+well as ARM64. On this ARM64 VM, clang cross-compiles against Ubuntu's amd64 multiarch packages, and
+the x64 programs run under qemu.
+
+```sh
+sudo Scripts/Get_Packages.sh --x64             # once
+Scripts/Install-Dependencies.sh --arch x64     # 16 minutes, into ~/opt/x86_64
+Scripts/Build.sh --arch x64 Release            # 6.5 minutes on 3 jobs, into ./build-x64
+```
+
+| Piece | Change |
+|---|---|
+| `cmake/toolchains/linux-x64-clang.cmake` | Dahlia's toolchain: clang for `x86_64-linux-gnu` with `-march=x86-64-v3` (AVX2, the same baseline as Windows' `/arch:AVX2`), lld, and LLVM's strip/objcopy. It adds `PKG_CONFIG_LIBDIR` pointing at the amd64 `.pc` files when cross-compiling, so nfd's GTK 3 is the amd64 one |
+| `cmake.sh` | `--arch arm64\|x64`, the same logic as Dahlia's wrapper. Without it, the architecture comes from an existing build folder, otherwise from this machine. An x64 configure gets the toolchain file. `DAHLIA_INSTALL_DIR` defaults to `../Dahlia/install-x64` for x64 |
+| `Scripts/Build.sh` | `--arch x64` first builds into `./build-x64` |
+| `Scripts/Install-Dependencies.sh` | `--arch arm64\|x64`. Libxc, libcint and libint2's library are built with the toolchain file. libint2's generator is still built for, and run on, this machine: the source it writes is the same for every architecture. When cross-compiling, the default prefix is `~/opt/x86_64` |
+| `Scripts/Build_libcint.sh` | Uses `llvm-nm` for its symbol check, because the system `nm` can't read x64 objects. A `CMAKE_TOOLCHAIN_FILE` environment variable reaches its cmake |
+| `CMakeLists.txt` | When the target processor isn't the host's, libint2, Libxc and libcint default to `~/opt/<processor>` (`~/opt/x86_64`) instead of `~/opt` |
+| `cmake/SCESSHelpers.cmake` | `SCESS_NATIVE_ARCH` is turned off, with a status message, when cross-compiling: `-march=native` would describe the ARM64 machine |
+| `cmake/SCESSPackaging.cmake` | `CPACK_DEBIAN_PACKAGE_ARCHITECTURE` follows the target (`amd64`/`arm64`) |
+| `Scripts/Get_Packages.sh` | `--x64` adds the amd64 architecture and installs the amd64 libraries, `llvm` and `qemu-user-binfmt` |
+
+No source changes: `TensorParallel.h` already has an x86-64 spin-wait (`pause`).
+
+**Installing the amd64 packages:** `libgtk-3-dev:amd64` pulls in `libxtst-dev:amd64`, whose
+`XTestQueryExtension.3.gz` man page differs from the arm64 package's of the same version
+(2:1.2.5-1ubuntu0.1). dpkg refuses to share it and leaves the other amd64 packages unconfigured.
+`-o Dpkg::Options::=--force-overwrite` lets it through; only that man page is affected.
+`Get_Packages.sh --x64` passes the option.
+
+Tested on the ARM64 VM:
+
+- **Libraries:** `Install-Dependencies.sh --arch x64` took 16 minutes. Libxc, libcint and libint2
+  (7,483 sources) went to `~/opt/x86_64`, as x86-64 objects built with `-march=x86-64-v3`.
+- **Configure:** found the x86_64 Boost, fmt, OpenBLAS, LAPACKE and GTK 3, Dahlia's
+  `install-x64`, and the `~/opt/x86_64` libraries.
+- **Build:** Release built in 6 min 24 s on 3 jobs, with no warnings. The binaries are x86-64, and
+  `libQuantumSCESS.so` (with link-time optimisation) is full of AVX (`ymm`) instructions.
+- **Tests under qemu:**
+
+  | Run | Result |
+  |---|---|
+  | `test uff` | 64 pass |
+  | `test structure` | 51 pass |
+  | `test solvers` | 40 pass |
+  | `test` (regression first) | Stopped after 13 minutes: the 30 checks it had printed (coupled cluster to CCSDTQ, FCI, LDA) passed, within about 1e-8 of the references. Under qemu the whole run would take hours; on ARM64 it takes 5 minutes |
+
+  The three groups give the same counts as on ARM64.
+- **Package:** `scess_1.0.0-1_amd64.deb` (`Architecture: amd64`). dpkg-shlibdeps resolved the
+  amd64 dependencies: OpenBLAS, LAPACKE, fmt, GTK 3, Boost and the rest. The packaged binaries are
+  x86-64.
+- **ARM64:** `./build` reconfigured with `~/opt` and `../Dahlia/install`. `SCESS_NATIVE_ARCH` is
+  still on, and there was nothing to rebuild.
+- **Not verified:** the viewer under qemu (Space Visualiser's window got killed while emulated
+  lavapipe was loading; see its `UbuntuPort.md`). The programs have not been run on an x64
+  machine.
+
 ## Known issues / follow-ups
 
 - **`Kr / cc-pVDZ E(DHF), Gaussian nucleus`**: the reference in `Tests.cpp` is still `0.0`. This

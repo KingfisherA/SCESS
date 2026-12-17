@@ -1,0 +1,11 @@
+#!/bin/sh
+# AppImage entry point: starts the viewer, or with --cli the SCESS command line program
+#
+#   ./SCESS-<version>-<arch>.AppImage                 ViewerSCESS
+#   ./SCESS-<version>-<arch>.AppImage --cli <args>    SCESS <args>
+HERE="$(dirname "$(readlink -f "$0")")"
+if [ "${1:-}" = --cli ]; then
+    shift
+    exec "$HERE/usr/bin/SCESS" "$@"
+fi
+exec "$HERE/usr/bin/ViewerSCESS" "$@"

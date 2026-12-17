@@ -113,6 +113,13 @@ endif()
 
 include(CheckCXXCompilerFlag)
 include(CheckIPOSupported)
+# -mcpu/-march=native describe the building machine, which is not the target when cross-compiling
+# (cmake.sh --arch x64 on an ARM64 machine): the toolchain's -march=x86-64-v3 (AVX2) is used instead
+if(SCESS_NATIVE_ARCH AND NOT CMAKE_SYSTEM_PROCESSOR STREQUAL CMAKE_HOST_SYSTEM_PROCESSOR)
+  message(STATUS "SCESS_NATIVE_ARCH is not used when building for ${CMAKE_SYSTEM_PROCESSOR} on "
+                 "${CMAKE_HOST_SYSTEM_PROCESSOR}")
+  set(SCESS_NATIVE_ARCH OFF)
+endif()
 if(SCESS_NATIVE_ARCH AND DEFINED SCESS_GCC_FLAG)
   check_cxx_compiler_flag(${SCESS_GCC_FLAG}-mcpu=native SCESS_HAS_MCPU_NATIVE)
   check_cxx_compiler_flag(${SCESS_GCC_FLAG}-march=native SCESS_HAS_MARCH_NATIVE)

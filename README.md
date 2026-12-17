@@ -118,7 +118,8 @@ In VS Code, the CMake Tools extension uses the same `build` folder (see `.vscode
 
 Release builds of the quantum chemistry library are compiled for the build machine's CPU with link-time
 optimisation. For binaries that must run on other machines, configure with `-DSCESS_NATIVE_ARCH=OFF` (and
-`-DSCESS_LTO=OFF` to skip link-time optimisation).
+`-DSCESS_LTO=OFF` to skip link-time optimisation). Linux x64 builds made with `--arch` on an ARM64 machine (see
+[x64 (AVX2)](#x64-avx2)) target AVX2 CPUs instead.
 
 Each target is built into its own folder:
 
@@ -156,6 +157,51 @@ Debian package: `cmake --build build --target package` (CPack, `cmake/SCESSPacka
 `build/scess_<version>_<arch>.deb` with `SCESS`, `ViewerSCESS`, `libQuantumSCESS.so` (in `/usr/lib/scess`), the
 assets (in `/usr/share/scess/Assets`, where the installed programs find them) and a desktop entry. It needs Dahlia's
 `libdahlia` package.
+
+### x64 (AVX2)
+
+`--arch x64` builds for x64 CPUs with AVX2 (`-march=x86-64-v3`, the same baseline as Windows' `/arch:AVX2`), as
+Dahlia's `./cmake.sh --arch x64` does, into `./build-x64`, against `../Dahlia/install-x64`. It uses
+`cmake/toolchains/linux-x64-clang.cmake`. On an ARM64 machine clang cross-compiles against the amd64 multiarch
+libraries, and the x64 programs run under qemu:
+
+```sh
+sudo Scripts/Get_Packages.sh --x64                  # once: the amd64 libraries, LLVM's tools and qemu
+Scripts/Install-Dependencies.sh --arch x64          # libint2, Libxc and libcint for x64, into ~/opt/x86_64
+Scripts/Build.sh --arch x64 Release                 # ./build-x64 (or ./cmake.sh --arch x64 -S . -B build-x64 ...)
+cmake --build build-x64 --target package            # build-x64/scess_<version>_amd64.deb
+```
+
+Dahlia must be installed for x64 first (its `./cmake.sh --arch x64 ...` and `--install build-x64`). When
+cross-compiling, `CMakeLists.txt` looks for libint2, Libxc and libcint in `~/opt/x86_64` rather than `~/opt`, and
+`SCESS_NATIVE_ARCH` is not used (it would describe the ARM64 machine). On an x64 machine the same commands make a
+native build, with the libraries in `~/opt`. `--build` and later configures read the architecture from the build
+folder.
+
+### AppImage and Flatpak
+
+Distribution-independent packages, with Dahlia and the quantum chemistry libraries bundled, for
+`--arch arm64` or `--arch x64`. They need Dahlia's working copy next to SCESS (`../Dahlia`, whose
+`packaging/` they use):
+
+```sh
+Scripts/Package_AppImage.sh --arch x64   # build-appimage-x64/SCESS-<version>-x86_64.AppImage
+Scripts/Build_Flatpak.sh --arch arm64    # build-flatpak/SCESS-<version>-aarch64.flatpak
+```
+
+- **AppImage.** It is built in an Ubuntu 24.04 container (podman or docker), so it runs on
+  Ubuntu 24.04, Debian 13, Fedora 40 and later. libint2, Libxc and libcint are built for the
+  container the first time, into `build-appimage-<arch>/deps`. GTK 3 is bundled for the file
+  dialogs. The AppImage starts the viewer; `./SCESS-....AppImage --cli <args>` runs `SCESS`.
+- **Flatpak.** It uses `packaging/flatpak/io.github.kingfishera.SCESS.yml` on the GNOME 49 runtime
+  (Flathub, added as a user remote). libint2's library source is generated once
+  (`Install-Dependencies.sh --libint-source-only`) into `build-flatpak` and then only compiled.
+  `--install` also installs the build. The command line program is
+  `flatpak run --command=SCESS io.github.kingfishera.SCESS <args>`. The Flatpak has access to the
+  home folder, because nfd's GTK dialogs don't use the file chooser portal.
+
+The AppStream metadata is `packaging/io.github.kingfishera.SCESS.metainfo.xml` (also in the Debian
+package).
 
 ## Windows
 Windows ARM64 is built much as Dahlia is (see Dahlia's `WindowsPort.md`): Visual Studio 2026 with the MSVC ARM64
@@ -416,6 +462,7 @@ and so on) to `~/Library/Application Support/SCESS` (macOS), `~/.config/SCESS` (
 | `Assets`             | Basis sets, molecules, periodic table data, fonts and icons           |
 | `cmake`              | The per-target CMake scripts and helpers                              |
 | `cmake.sh`, `cmake.ps1` | CMake wrappers for macOS/Linux and Windows                         |
+| `cmake/toolchains`   | The Linux x64 (AVX2) toolchain, used by `cmake.sh --arch x64`         |
 | `vcpkg.json`         | Windows dependencies from vcpkg                                       |
 | `Libraries`          | Git submodules: Eigen, cppitertools, nlohmann JSON, ImPlot and nfd    |
 | `Scripts`            | Build, package and icon scripts, plus the verification scripts        |
