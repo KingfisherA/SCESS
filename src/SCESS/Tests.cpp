@@ -5,7 +5,6 @@
 #include "Resources/AssetFolder.h"
 #include <fmt/color.h>
 #include <fmt/format.h>
-#include <libint2/basis.h>
 
 #include "Dahlia/Utilities/Memory.h"
 #include "Quantum/Basis/BasisSet.h"
@@ -32,7 +31,7 @@
 #include "Quantum/Integrals/IntegralTransforms.h"
 #include "Quantum/Integrals/IntegralsF12.h"
 #include "Quantum/Integrals/IntegralsLibCint.h"
-#include "Quantum/Integrals/IntegralsLibInt.h"
+#include "Quantum/Integrals/IntegralsCint.h"
 #include "Quantum/Molecule.h"
 #include "Quantum/Structure/Structure.h"
 #include "Tests.h"
@@ -93,19 +92,20 @@ constexpr double H2O_DZ_Q = -0.0004870089;
 constexpr double He_RHF = -2.8598954257;
 constexpr double He_FCI = -2.8929575257;
 // H2 / STO-3G with the cc-pVDZ CABS. From the independent NumPy MP2-F12
-// implementation in Scripts/verification/mp2f12_port.py (geminal integrals
-// built from PySCF range-separated ERIs).
+// implementation in Scripts/verification/mp2f12_port.py: the Slater-type
+// geminal integrals are a converged quadrature of Gaussian ones built from
+// PySCF range-separated ERIs (independent of libcint's int2e_stg/int2e_yp).
 constexpr double H2_CABS_SINGLES = -0.0099723;
-constexpr double H2_MP2_F12_FIXED = -0.022091052;
-constexpr double H2_MP2_F12_OPT = -0.021554970;
+constexpr double H2_MP2_F12_FIXED = -0.0220842983;
+constexpr double H2_MP2_F12_OPT = -0.0214802001;
 // H2 / STO-3G CCSD-F12b with the cc-pVDZ CABS. From PySCF's RCCSD with the
 // geminal couplings added in Scripts/verification/ccsdf12b_check.py
-constexpr double H2_CCSD_F12B_CCSD = -0.0158468216;
-constexpr double H2_CCSD_F12B_COUPLING = 0.0007516386;
+constexpr double H2_CCSD_F12B_CCSD = -0.0157604382;
+constexpr double H2_CCSD_F12B_COUPLING = 0.0007888579;
 // H2O / STO-3G CCSD-F12b with the cc-pVDZ CABS, also from ccsdf12b_check.py
-constexpr double H2O_CCSD_F12B_CCSD = -0.0431035721;
-constexpr double H2O_CCSD_F12B_COUPLING = 0.0009008077;
-constexpr double H2O_CCSD_F12B_F12 = -0.3009608300;
+constexpr double H2O_CCSD_F12B_CCSD = -0.0430341001;
+constexpr double H2O_CCSD_F12B_COUPLING = 0.0009272400;
+constexpr double H2O_CCSD_F12B_F12 = -0.3006502782;
 // Nuclear gradients (Eh/bohr, x and y of the first H; the molecule is planar
 // and symmetric) and minima, from Scripts/verification/geomopt_check.py
 // (PySCF analytic gradients minimised with SciPy's BFGS)
@@ -207,24 +207,24 @@ static bool CheckEnergy(const char *label, double value, double reference,
 }
 //
 void ProfileMolInts() {
-  Molecule hydrogen = Molecule::GenerateWaterMolecule();
+  Molecule water = Molecule::GenerateWaterMolecule();
+  BasisSet basisSet("sto-3g", water);
 
-  libint2::BasisSet basisSet =
-      BasisLibrary::LoadLibIntBasisSet("sto-3g", hydrogen.GetAtomsLibInt());
-
-  libint2::Engine intEngine =
-      libint2::Engine(libint2::Operator::coulomb, basisSet.max_nprim(),
-                      static_cast<int>(basisSet.max_l()));
-  long nInts = 1000000 / (basisSet.size() * basisSet.size() * basisSet.size() *
-                          basisSet.size());
+  const Integrals::Cint::Basis basis(basisSet.GetShells(), water.GetAtoms());
+  const Integrals::Cint::TwoElectronEvaluator eri(
+      basis, Integrals::Cint::TwoElectron::Coulomb);
+  std::vector<double> cache(eri.CacheSize());
+  const int nShells = basis.NumShells();
+  const Eigen::Index maxSize = basis.NumFunctions();
+  std::vector<double> out(maxSize * maxSize * maxSize * maxSize);
+  long nInts = 1000000 / (nShells * nShells * nShells * nShells);
   auto tp1 = std::chrono::high_resolution_clock::now();
   for (long i = 0; i < nInts; i++)
-    for (int s1 = 0; s1 < basisSet.size(); s1++)
-      for (int s2 = 0; s2 < basisSet.size(); s2++)
-        for (int s3 = 0; s3 < basisSet.size(); s3++)
-          for (int s4 = 0; s4 < basisSet.size(); s4++)
-            intEngine.compute(basisSet[s1], basisSet[s2], basisSet[s3],
-                              basisSet[s4]);
+    for (int s1 = 0; s1 < nShells; s1++)
+      for (int s2 = 0; s2 < nShells; s2++)
+        for (int s3 = 0; s3 < nShells; s3++)
+          for (int s4 = 0; s4 < nShells; s4++)
+            eri.Compute(s1, s2, s3, s4, out.data(), cache.data());
   auto tp2 = std::chrono::high_resolution_clock::now();
 
   long timeDifference =
@@ -593,12 +593,10 @@ void TestUHF() {
   hPos.x() = 3.0;
   hAtom.SetPos(hPos);
 
-  auto h2Atoms = hydrogenMolecule.GetAtomsLibInt();
+  BasisSet basisSet("cc-pVDZ", hydrogenMolecule);
 
-  libint2::BasisSet basisSet = BasisLibrary::LoadLibIntBasisSet("cc-pVDZ", h2Atoms);
-
-  Integrals::MolInts mints =
-      Integrals::LibInt::EvaluateMolecularIntegrals(basisSet, h2Atoms);
+  Integrals::MolInts mints = Integrals::EvaluateMolecularIntegrals(
+      basisSet, hydrogenMolecule.GetAtoms());
 
   HF::HF_Wfn uhfWfn = HF::UHF(mints, hydrogenMolecule.GetNoElectrons() / 2,
                               hydrogenMolecule.GetNoElectrons() / 2,
@@ -1202,10 +1200,10 @@ int RunQEDTests() {
     // of the grid matrices in the one electron Dirac states of the basis
     // against the radial ones (limited by the basis)
     const Molecule xenon = Molecule::GenerateXenonAtom();
-    std::vector<libint2::Shell> shells;
+    std::vector<Shell> shells;
     auto Add = [&](int l, double from, double to, double beta) {
       for (double a = from; a < to; a *= beta)
-        shells.push_back(libint2::Shell{{a}, {{l, true, {1.0}}}, {{0.0, 0.0, 0.0}}});
+        shells.push_back(Shell{l, true, {a}, {1.0}, Eigen::Vector3d::Zero(), 0});
     };
     const double Z2 = 54.0 * 54.0;
     Add(0, 1e-2 * Z2, 1e7 * Z2, 2.2);
@@ -1355,16 +1353,16 @@ int RunRegressionTests() {
   };
 
   fmt::print(fmt::emphasis::bold,
-             "\n--- libint2 integrals against the CGF integrals ---\n");
+             "\n--- libcint integrals against the CGF integrals ---\n");
   {
-    // The libint2 functions are linear combinations T of the Cartesian CGFs,
-    // so every libint2 integral is the CGF integral transformed by T. 6-31G(d)
+    // The libcint functions are linear combinations T of the Cartesian CGFs,
+    // so every libcint integral is the CGF integral transformed by T. 6-31G(d)
     // has Cartesian d shells and cc-pVDZ solid harmonic d shells.
     Molecule water = Molecule::GenerateWaterMolecule();
     for (const char *name : {"6-31G(d)", "cc-pVDZ"}) {
       BasisSet basis(name, water);
       const Eigen::MatrixXd &T = basis.CartesianToSpherical();
-      const Integrals::MolInts libint =
+      const Integrals::MolInts cint =
           Integrals::EvaluateMolecularIntegrals(basis, water.GetAtoms());
       const Integrals::MolInts cgf =
           Integrals::EvaluateMolecularIntegralsCGF(basis, water.GetAtoms());
@@ -1373,20 +1371,128 @@ int RunRegressionTests() {
         return (T.transpose() * b * T - a).cwiseAbs().maxCoeff();
       };
       const std::string label = std::string(name) + " ";
-      CheckEnergy((label + "max |S diff|").c_str(), MaxDiff(libint.S, cgf.S),
+      CheckEnergy((label + "max |S diff|").c_str(), MaxDiff(cint.S, cgf.S),
                   0.0, 1e-10);
-      CheckEnergy((label + "max |T diff|").c_str(), MaxDiff(libint.T, cgf.T),
+      CheckEnergy((label + "max |T diff|").c_str(), MaxDiff(cint.T, cgf.T),
                   0.0, 1e-10);
       // The CGF Boys function clamps its argument to >= 1e-8, which limits the
       // nuclear attraction and ERIs of functions centred on the same point to
-      // about 1e-7 (libint2 reproduces PySCF's RHF energy to 1e-8)
-      CheckEnergy((label + "max |V diff|").c_str(), MaxDiff(libint.V, cgf.V),
+      // about 1e-7 (libcint reproduces PySCF's RHF energy to 1e-8)
+      CheckEnergy((label + "max |V diff|").c_str(), MaxDiff(cint.V, cgf.V),
                   0.0, 1e-6);
       const Integrals::TEITensor eri =
           Integrals::Transforms::TransformTEI(cgf.eri, T);
       const Eigen::Tensor<double, 0> eriDiff =
-          (eri - libint.eri).abs().maximum();
+          (eri - cint.eri).abs().maximum();
       CheckEnergy((label + "max |ERI diff|").c_str(), eriDiff(0), 0.0, 1e-7);
+    }
+  }
+
+  fmt::print(fmt::emphasis::bold, "\n--- Mixed Cartesian and solid harmonic shells "
+                                  "(6-31G(d) + cc-pVDZ) ---\n");
+  {
+    // A Cartesian orbital basis set with a solid harmonic CABS: libcint
+    // evaluates every shell over Cartesian functions and transforms the solid
+    // harmonic ones. Checked against the CGF integrals (S, T, V and the ERIs
+    // with a d function of each kind) and, for the Slater-type geminal, against
+    // each basis set alone (6-31G(d) alone uses SCESS's Cartesian geminal).
+    Molecule water = Molecule::GenerateWaterMolecule();
+    const BasisSet cart("6-31G(d)", water), pure("cc-pVDZ", water);
+    std::vector<Shell> shells = cart.GetShells();
+    shells.insert(shells.end(), pure.GetShells().begin(),
+                  pure.GetShells().end());
+    const Integrals::Cint::Basis mixed(shells, water.GetAtoms());
+    CheckEnergy("Basis is mixed", mixed.Mixed() ? 1.0 : 0.0, 1.0, 0.0);
+
+    const Eigen::Index nA = (Eigen::Index)cart.GetNoFunctions();
+    const Eigen::Index n = nA + (Eigen::Index)pure.GetNoFunctions();
+    std::vector<CGF> cgfs = cart.GetCGFs();
+    cgfs.insert(cgfs.end(), pure.GetCGFs().begin(), pure.GetCGFs().end());
+    const auto nc = (Eigen::Index)cgfs.size();
+    const auto ncA = (Eigen::Index)cart.GetNoCGFs();
+    Eigen::MatrixXd T = Eigen::MatrixXd::Zero(nc, n);
+    T.topLeftCorner(ncA, nA) = cart.CartesianToSpherical();
+    T.bottomRightCorner(nc - ncA, n - nA) = pure.CartesianToSpherical();
+
+    Eigen::MatrixXd S(nc, nc), K(nc, nc), V = Eigen::MatrixXd::Zero(nc, nc);
+    Integrals::AArray ax, ay, az;
+    for (Eigen::Index a = 0; a < nc; a++)
+      for (Eigen::Index b = 0; b < nc; b++) {
+        S(a, b) = Integrals::OverlapCGF(cgfs[a], cgfs[b]);
+        K(a, b) = Integrals::KineticCGF(cgfs[a], cgfs[b]);
+        for (const Atom &atom : water.GetAtoms())
+          V(a, b) += Integrals::NuclearCGF(cgfs[a], cgfs[b], atom.GetPos(),
+                                           atom.GetCharge(), ax, ay, az);
+      }
+    using Integrals::Cint::OneElectron;
+    auto MaxDiff = [&T](const Eigen::MatrixXd &a, const Eigen::MatrixXd &b) {
+      return (T.transpose() * b * T - a).cwiseAbs().maxCoeff();
+    };
+    CheckEnergy("max |S diff|",
+                MaxDiff(OneElectronMatrix(mixed, OneElectron::Overlap), S),
+                0.0, 1e-10);
+    CheckEnergy("max |T diff|",
+                MaxDiff(OneElectronMatrix(mixed, OneElectron::Kinetic), K),
+                0.0, 1e-10);
+    CheckEnergy("max |V diff|",
+                MaxDiff(OneElectronMatrix(mixed, OneElectron::Nuclear), V),
+                0.0, 1e-6);
+
+    // (cart d, pure d | pure d, s) and the other orders of the bra
+    std::vector<Eigen::Index> cartD, pureD;
+    for (int s = 0; s < mixed.NumShells(); s++)
+      if (shells[s].l == 2)
+        for (Eigen::Index f = 0; f < mixed.Size(s); f++)
+          ((size_t)s < cart.GetShells().size() ? cartD : pureD)
+              .push_back(mixed.First(s) + f);
+    const Integrals::TEITensor eri = Integrals::F12::AOTwoElectronTensor(
+        shells, shells.size(), Integrals::F12::Operator2e::Coulomb);
+    Integrals::BArray bx, by, bz;
+    double eriDiff = 0.0;
+    for (const auto &[I, J] : {std::pair{&cartD, &pureD}, {&pureD, &cartD}})
+      for (Eigen::Index i : *I)
+        for (Eigen::Index j : *J)
+          for (Eigen::Index k : pureD)
+            for (Eigen::Index l : {Eigen::Index(0), nA}) {
+              double reference = 0.0;
+              for (Eigen::Index a = 0; a < nc; a++) {
+                if (T(a, i) == 0.0) continue;
+                for (Eigen::Index b = 0; b < nc; b++) {
+                  if (T(b, j) == 0.0) continue;
+                  for (Eigen::Index c = 0; c < nc; c++) {
+                    if (T(c, k) == 0.0) continue;
+                    for (Eigen::Index d = 0; d < nc; d++) {
+                      if (T(d, l) == 0.0) continue;
+                      reference += T(a, i) * T(b, j) * T(c, k) * T(d, l) *
+                                   Integrals::ERI_CGF(cgfs[a], cgfs[b], cgfs[c],
+                                                      cgfs[d], bx, by, bz);
+                    }
+                  }
+                }
+              }
+              eriDiff = std::max(eriDiff, std::abs(eri(i, j, k, l) - reference));
+            }
+    CheckEnergy("max |ERI diff|", eriDiff, 0.0, 1e-7);
+
+    // The geminal over each basis set's own functions
+    const auto f12 = Integrals::F12::Operator2e::F12;
+    const Integrals::TEITensor all =
+        Integrals::F12::AOTwoElectronTensor(shells, shells.size(), f12);
+    for (const BasisSet *basis : {&cart, &pure}) {
+      const Integrals::TEITensor alone = Integrals::F12::AOTwoElectronTensor(
+          basis->GetShells(), basis->GetShells().size(), f12);
+      const Eigen::Index off = basis == &cart ? 0 : nA;
+      double diff = 0.0;
+      for (Eigen::Index i = 0; i < alone.dimension(0); i++)
+        for (Eigen::Index j = 0; j < alone.dimension(1); j++)
+          for (Eigen::Index k = 0; k < alone.dimension(2); k++)
+            for (Eigen::Index l = 0; l < alone.dimension(3); l++)
+              diff = std::max(diff, std::abs(all(off + i, off + j, off + k,
+                                                 off + l) -
+                                             alone(i, j, k, l)));
+      CheckEnergy(basis == &cart ? "max |f12 diff|, 6-31G(d) block"
+                                 : "max |f12 diff|, cc-pVDZ block",
+                  diff, 0.0, 1e-12);
     }
   }
 

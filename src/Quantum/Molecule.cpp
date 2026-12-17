@@ -77,21 +77,6 @@ namespace SCESS
                                                  "even electron counts need an odd multiplicity") + ")");
     }
     //
-    std::vector<libint2::Atom> Molecule::GetAtomsLibInt() const
-    {
-        std::vector<libint2::Atom> atoms(mAtoms.size());
-
-        for (uint32_t i = 0; i < mAtoms.size(); i++)
-        {
-            const SCESS::Atom &atm = mAtoms[i];
-            atoms[i] = {
-                atm.GetCharge(),
-                atm.GetPos().x(), atm.GetPos().y(), atm.GetPos().z()};
-        }
-
-        return atoms;
-    }
-    //
     void Molecule::ConstructBonding(double tolerance2)
     {
         std::map<double, std::vector<BondPair>> distanceMap;

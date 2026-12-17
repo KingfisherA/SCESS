@@ -16,7 +16,7 @@
 #                                                     location, so any prefix works)
 #   /usr/share/applications/scess.desktop, the icon and the AppStream metadata
 #
-# libint2, Libxc and libcint are linked statically, so the package doesn't need them. It depends on
+# Libxc and libcint are linked statically, so the package doesn't need them. It depends on
 # Dahlia's libdahlia package (Dahlia's cmake/DahliaPackaging.cmake); the other library
 # dependencies (OpenBLAS, LAPACKE, GTK, Boost...) are worked out from the binaries by
 # dpkg-shlibdeps. Package from a Release build, against a Release install of Dahlia.

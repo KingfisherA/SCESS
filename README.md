@@ -42,7 +42,7 @@ viewer to explore the solutions. It is made up of:
         - CCSD-QMC[MP2-F12]
 - Optimises geometries with GDIIS (Csaszar-Pulay, with the Farkas-Schlegel safeguards) in Cartesian coordinates,
   starting from Lindh's model Hessian with BFGS updates, RFO fallback steps and a trust radius:
-    - analytic RHF and UHF gradients (libint2 first-derivative integrals)
+    - analytic RHF and UHF gradients (libcint first-derivative integrals)
     - central finite-difference gradients for every other deterministic method (6 energies per atom per geometry;
       not the stochastic QMC methods)
 - Relaxes geometries in milliseconds with the Universal Force Field (UFF, Rappé et al. 1992) for every element up to
@@ -79,10 +79,10 @@ On Windows, see [Windows](#windows) below; on Linux, see [Linux](#linux). You wi
 
 - CMake 3.24 or newer, Ninja and Clang with C++20 (Clang 18+ on Linux, Apple Clang on macOS, clang-cl on
   Windows). Other compilers (GCC, MSVC's `cl`) are rejected when configuring
-- Boost, fmt, LAPACK/LAPACKE, [Libxc](https://libxc.gitlab.io) and
-  [Libint2](https://github.com/evaleev/libint) (built with C++ support and installed with its CMake package)
-- [libcint](https://github.com/sunqm/libcint) 6.1.3 as a static library: `Scripts/Build_libcint.sh` builds it into
-  `~/opt/libcint` (set `SCESS_LIBCINT_ROOT` for another prefix)
+- Boost, fmt, LAPACK/LAPACKE and [Libxc](https://libxc.gitlab.io)
+- [libcint](https://github.com/sunqm/libcint) 6.1.3, which evaluates every Gaussian integral, as a static library
+  with its F12 integrals: `Scripts/Build_libcint.sh` builds it into `~/opt/libcint` (set `SCESS_LIBCINT_ROOT` for
+  another prefix). PySCF's bundled copy and the distributions' packages are built without the F12 integrals
 - Dahlia's dependencies: `glslc` (from shaderc or the Vulkan SDK), GLFW, GLEW, GLM and FreeType, plus
   optionally the Vulkan SDK and [metal-cpp](https://developer.apple.com/metal/cpp/) (see Dahlia's README)
 - Linux only: GTK 3 (for the file dialogs)
@@ -93,7 +93,7 @@ On macOS, with Homebrew:
 brew install cmake ninja boost fmt lapack libxc shaderc glfw glew glm freetype
 ```
 
-On Debian/Ubuntu, `sudo Scripts/Get_Packages.sh` installs everything except Libint2, Libxc and libcint, which
+On Debian/Ubuntu, `sudo Scripts/Get_Packages.sh` installs everything except Libxc and libcint, which
 `Scripts/Install-Dependencies.sh` builds (see [Linux](#linux)).
 
 ## Configure and build
@@ -135,19 +135,21 @@ Ubuntu (tested on 26.04, ARM64) is built as Dahlia is (see Dahlia's `UbuntuPort.
 
 ```sh
 sudo Scripts/Get_Packages.sh                    # the distribution's packages (Dahlia's too)
-Scripts/Install-Dependencies.sh                 # libint2 (AM 6), Libxc 7.1.2 and libcint into ~/opt
+Scripts/Install-Dependencies.sh                 # libcint (with F12) and Libxc 7.1.2 into ~/opt
 Scripts/Build.sh Release
 ./build/SCESS/SCESS test
 ```
 
-`Install-Dependencies.sh` builds the quantum chemistry libraries from source with Clang, as static libraries, about
-20 minutes on 6 cores (`--jobs 3`, the default, suits 8 GB of memory):
+`Install-Dependencies.sh` builds the quantum chemistry libraries from source with Clang, as static libraries, in a
+few minutes:
 
-- libint2 2.13.1, generated with a maximum angular momentum of 6 (`--max-am`), into `~/opt/libint2-am6`. Ubuntu's
-  `libint2-dev` (2.7) has no Gaussian-geminal integrals for the F12 methods. The prefix is `SCESS_LIBINT2_ROOT`'s
-  default on Linux (macOS's is `~/opt/libint2-am7`).
+- libcint through `Scripts/Build_libcint.sh`, with its F12 integrals, into `~/opt/libcint`. Ubuntu's `libcint-dev`
+  is a shared library built without them.
 - Libxc 7.1.2 into `~/opt/libxc` (`SCESS_LIBXC_ROOT`, searched first). Ubuntu has 5.2.3.
-- libcint through `Scripts/Build_libcint.sh` into `~/opt/libcint`.
+
+Earlier versions of SCESS used libint2, which this script built into `~/opt/libint2-am6`; SCESS no longer needs it
+(`--uninstall` removes it with the rest). Run the script again after updating: configuring stops with a message if
+`~/opt/libcint` was built without the F12 integrals.
 
 BLAS, LAPACK and LAPACKE come from OpenBLAS (`libopenblas-dev`, `liblapacke-dev`). The executables find
 `libQuantumSCESS.so` and `libDahlia.so` through their RPATH. Mesa's software renderers need no build option: Vulkan
@@ -167,13 +169,13 @@ libraries, and the x64 programs run under qemu:
 
 ```sh
 sudo Scripts/Get_Packages.sh --x64                  # once: the amd64 libraries, LLVM's tools and qemu
-Scripts/Install-Dependencies.sh --arch x64          # libint2, Libxc and libcint for x64, into ~/opt/x86_64
+Scripts/Install-Dependencies.sh --arch x64          # libcint and Libxc for x64, into ~/opt/x86_64
 Scripts/Build.sh --arch x64 Release                 # ./build-x64 (or ./cmake.sh --arch x64 -S . -B build-x64 ...)
 cmake --build build-x64 --target package            # build-x64/scess_<version>_amd64.deb
 ```
 
 Dahlia must be installed for x64 first (its `./cmake.sh --arch x64 ...` and `--install build-x64`). When
-cross-compiling, `CMakeLists.txt` looks for libint2, Libxc and libcint in `~/opt/x86_64` rather than `~/opt`, and
+cross-compiling, `CMakeLists.txt` looks for libcint and Libxc in `~/opt/x86_64` rather than `~/opt`, and
 `SCESS_NATIVE_ARCH` is not used (it would describe the ARM64 machine). On an x64 machine the same commands make a
 native build, with the libraries in `~/opt`. `--build` and later configures read the architecture from the build
 folder.
@@ -190,13 +192,12 @@ Scripts/Build_Flatpak.sh --arch arm64    # build-flatpak/SCESS-<version>-aarch64
 ```
 
 - **AppImage.** It is built in an Ubuntu 24.04 container (podman or docker), so it runs on
-  Ubuntu 24.04, Debian 13, Fedora 40 and later. libint2, Libxc and libcint are built for the
+  Ubuntu 24.04, Debian 13, Fedora 40 and later. Libxc and libcint are built for the
   container the first time, into `build-appimage-<arch>/deps`. GTK 3 is bundled for the file
   dialogs. The AppImage starts the viewer; `./SCESS-....AppImage --cli <args>` runs `SCESS`.
 - **Flatpak.** It uses `packaging/flatpak/io.github.kingfishera.SCESS.yml` on the GNOME 49 runtime
-  (Flathub, added as a user remote). libint2's library source is generated once
-  (`Install-Dependencies.sh --libint-source-only`) into `build-flatpak` and then only compiled.
-  `--install` also installs the build. The command line program is
+  (Flathub, added as a user remote). Libxc and libcint (with its F12 integrals) are built as
+  modules of the manifest. `--install` also installs the build. The command line program is
   `flatpak run --command=SCESS io.github.kingfishera.SCESS <args>`. The Flatpak has access to the
   home folder, because nfd's GTK dialogs don't use the file chooser portal.
 
@@ -213,18 +214,16 @@ Everything is compiled with clang-cl (with MSVC's headers, C++ library and runti
 - the vcpkg libraries, through the `arm64-windows-clangcl` triplet in `cmake/triplets`
 - the quantum chemistry libraries
 
-MSVC's own compiler needs over 13 GB of memory for libint2's engine header, in every source that uses it.
-
 The quantum chemistry libraries, which vcpkg does not have, are built from source once with
-`Scripts/Install-Dependencies.ps1` (about an hour; no administrator rights needed) into `C:\SCESSDeps\ARM64`, as
+`Scripts/Install-Dependencies.ps1` (about 20 minutes; no administrator rights needed) into `C:\SCESSDeps\ARM64`, as
 static libraries:
 
-- libint2 2.13.1: the script builds its generator and generates the library up to a maximum angular momentum of 5
-  (first derivatives up to 4), so basis sets with i functions are refused. It fixes a generator bug that gives wrong
-  integrals on Windows (see `WindowsPort.md`).
+- libcint, the version `Scripts/Build_libcint.sh` pins, with its F12 integrals.
 - Libxc 7.1.2.
 - OpenBLAS 0.3.34: BLAS, LAPACK and LAPACKE, with LAPACK from its C translation, so no Fortran compiler is needed.
-- libcint, the version `Scripts/Build_libcint.sh` pins.
+
+Dependencies installed for an earlier SCESS (with libint2) must be installed again: configuring stops with a message
+if `cint.lib` has no F12 integrals.
 
 Every CMake command then goes through `./cmake.ps1`, which enters the developer shell and sets the environment up:
 
@@ -433,8 +432,10 @@ states (`SCESS test qed`). F12 methods need a complementary auxiliary
 basis set: pass `--CABS` to the command line driver, or choose one in the viewer when an F12 method is selected. By
 default the matching OptRI set is used (`cc-pVXZ-F12` → `cc-pVXZ-F12-OptRI`, `cc-pVXZ` and `aug-cc-pVXZ` →
 `aug-cc-pVXZ-OptRI`). Any basis set can be used as the CABS; the OBS is projected out of the union of the two.
-All integrals are evaluated with Libint2 on every hardware thread, so basis sets are limited to its maximum angular
-momentum (4 for a default build), which excludes cc-pV5Z and the QZ OptRI sets. Shells use solid harmonic (spherical)
+All integrals are evaluated with libcint on every hardware thread. The F12 methods use the Slater-type geminal
+exp(-γr₁₂) itself (libcint's `int2e_stg` and `int2e_yp`), not a fit of it by Gaussians. libcint evaluates the
+geminal by a quadrature tabulated for a limited range of exponents, which every F12 and OptRI basis set in `Assets`
+is within; a basis set beyond it (such as cc-pV5Z on the heavier elements) is refused with a message. Shells use solid harmonic (spherical)
 functions unless the basis set file marks them as Cartesian (`gto_cartesian`, as for the Pople sets' d shells), as in
 PySCF; Scripts/verification/spherical_check.py gives the PySCF references used by the regression tests.
 
@@ -484,7 +485,7 @@ Built as part of SCESS:
 - [nativefiledialog](https://github.com/mlabbe/nativefiledialog)
 - ImSpinner
 
-Installed separately: Boost, fmt, LAPACK/LAPACKE, Libxc, Libint2, libcint, GLFW, GLEW, GLM and FreeType (on
+Installed separately: Boost, fmt, LAPACK/LAPACKE, Libxc, libcint, GLFW, GLEW, GLM and FreeType (on
 Windows: vcpkg, `Scripts/Install-Dependencies.ps1` and Dahlia's vcpkg; on Linux: the distribution's packages and
 `Scripts/Install-Dependencies.sh`).
 

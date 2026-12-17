@@ -3,10 +3,6 @@
 # SCESS and Dahlia, which sit side by side (../Dahlia), by Scripts/Build_Flatpak.sh:
 #
 #   Scripts/Build_Flatpak.sh [--arch arm64|x64]
-#
-# libint2's library source is generated once (Scripts/Install-Dependencies.sh
-# --export-libint-source build-flatpak/libint-2.13.1-am6.tgz; Build_Flatpak.sh does this when it is
-# missing) and compiled here: generating it takes hours, and it is the same for every architecture.
 app-id: io.github.kingfishera.SCESS
 # The GNOME runtime (built on freedesktop 25.08) has GTK 3, for nfd's file dialogs
 runtime: org.gnome.Platform
@@ -37,7 +33,6 @@ cleanup:
   - /lib/cmake
   - /lib/pkgconfig
   - /share/pkgconfig
-  - /share/eigen3
   - /share/doc
   - /bin/xc-*
   - '*.a'
@@ -99,41 +94,12 @@ modules:
       - -DENABLE_STATIC=ON
       - -DWITH_FORTRAN=OFF
       - -DWITH_CINT2_INTERFACE=OFF
+      # The Slater-type geminal integrals of the F12 methods
+      - -DWITH_F12=ON
     sources:
       - type: archive
         url: https://github.com/sunqm/libcint/archive/refs/tags/v6.1.3.tar.gz
         sha256: e4d977d4aeb4d5b87639ea57a2d2f1d5c1001f3f94e480b08c297a6cbc186f27
-
-  # SCESS's own Eigen, which libint2's C++ interface is built with (its CMake package asks for it)
-  - name: eigen
-    buildsystem: cmake-ninja
-    builddir: true
-    config-opts:
-      - -DCMAKE_BUILD_TYPE=Release
-      - -DBUILD_TESTING=OFF
-      - -DEIGEN_BUILD_DOC=OFF
-      - -DEIGEN_BUILD_BLAS=OFF
-      - -DEIGEN_BUILD_LAPACK=OFF
-      - -DEIGEN_BUILD_PKGCONFIG=OFF
-    sources:
-      - type: dir
-        path: ../../Libraries/Eigen
-        skip:
-          - .git
-
-  # libint2 2.13.1, angular momentum 6: the library source Install-Dependencies.sh generated
-  - name: libint2
-    buildsystem: simple
-    build-commands:
-      - cmake -S . -B _build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_POSITION_INDEPENDENT_CODE=ON
-        -DCMAKE_INSTALL_PREFIX=${FLATPAK_DEST} -DCMAKE_PREFIX_PATH=${FLATPAK_DEST}
-        -DBUILD_SHARED_LIBS=OFF -DBUILD_TESTING=OFF -DLIBINT2_ENABLE_MPFR=OFF
-        -DLIBINT2_REQUIRE_CXX_API=ON -DLIBINT2_REQUIRE_CXX_API_COMPILED=OFF
-      - cmake --build _build -j ${FLATPAK_BUILDER_N_JOBS} --target int-static
-      - cmake --install _build
-    sources:
-      - type: archive
-        path: ../../build-flatpak/libint-2.13.1-am6.tgz
 
   - name: scess
     buildsystem: cmake-ninja
@@ -141,7 +107,6 @@ modules:
     config-opts:
       - -DCMAKE_BUILD_TYPE=Release
       - -DSCESS_DAHLIA_INSTALL_DIR=/app
-      - -DSCESS_LIBINT2_ROOT=/app
       - -DSCESS_LIBCINT_ROOT=/app
       - -DSCESS_LIBXC_ROOT=/app
       - -DBLA_VENDOR=OpenBLAS

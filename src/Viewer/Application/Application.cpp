@@ -27,7 +27,6 @@
 #include <string_view>
 
 #include "xc.h"
-#include "Quantum/Integrals/IntegralsLibInt.h"
 #include "Resources/AssetFolder.h"
 
 #pragma region Entry Point
@@ -72,24 +71,14 @@ int main(int argc, char **argv) {
 
     Viewer::Application app;
 
-    //Initilise libint2
-    Integrals::LibInt::InitLibInt();
-
     if (!Res::AssetsFolder::Get().Init() || !app.Init(api, apiMajor, apiMinor)) {
         std::cout << "Failed to initialise SCESS application. Program will now close. \n";
         std::cout << "Press any key to continue...\n";
-
-        //Close connection to libint2
-        Integrals::LibInt::CloseLibInt();
-
         std::cin.get();
         return 1;
     }
 
     app.Run();
-
-    //Close connection to libint2
-    Integrals::LibInt::CloseLibInt();
 
     return 0;
 }

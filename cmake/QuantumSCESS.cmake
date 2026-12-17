@@ -7,6 +7,7 @@ add_library(QuantumSCESS SHARED
   "${SCESS_SRC_DIR}/Quantum/Basis/BasisSet.h"
   "${SCESS_SRC_DIR}/Quantum/Basis/CGF.cpp"
   "${SCESS_SRC_DIR}/Quantum/Basis/CGF.h"
+  "${SCESS_SRC_DIR}/Quantum/Basis/Shell.h"
   "${SCESS_SRC_DIR}/Quantum/CC/CCSD-DIIS.cpp"
   "${SCESS_SRC_DIR}/Quantum/CC/CCSD.cpp"
   "${SCESS_SRC_DIR}/Quantum/CC/CCSD_T.cpp"
@@ -69,8 +70,8 @@ add_library(QuantumSCESS SHARED
   "${SCESS_SRC_DIR}/Quantum/Integrals/Integrals.cpp"
   "${SCESS_SRC_DIR}/Quantum/Integrals/Integrals.h"
   "${SCESS_SRC_DIR}/Quantum/Integrals/IntegralsF12.h"
-  "${SCESS_SRC_DIR}/Quantum/Integrals/IntegralsLibInt.cpp"
-  "${SCESS_SRC_DIR}/Quantum/Integrals/IntegralsLibInt.h"
+  "${SCESS_SRC_DIR}/Quantum/Integrals/IntegralsCint.cpp"
+  "${SCESS_SRC_DIR}/Quantum/Integrals/IntegralsCint.h"
   "${SCESS_SRC_DIR}/Quantum/Integrals/IntegralsLibCint.cpp"
   "${SCESS_SRC_DIR}/Quantum/Integrals/IntegralsLibCint.h"
   "${SCESS_SRC_DIR}/Quantum/Integrals/IntegralTransforms.cpp"
@@ -146,6 +147,10 @@ add_library(QuantumSCESS SHARED
 )
 scess_target_defaults(QuantumSCESS)
 scess_target_optimisations(QuantumSCESS)
+scess_target_pch(QuantumSCESS)
+# TensorBLAS.cpp includes Accelerate (on macOS), whose BLAS declarations conflict with those Eigen makes under
+# EIGEN_USE_BLAS: it is the one source kept apart from Eigen
+set_source_files_properties("${SCESS_SRC_DIR}/Tensor/TensorBLAS.cpp" PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
 # The sources have no export annotations: export everything, as on macOS and Linux (MSVC exports
 # nothing from a DLL by default)
 set_target_properties(QuantumSCESS PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)
@@ -173,7 +178,6 @@ target_compile_definitions(QuantumSCESS
 target_link_libraries(QuantumSCESS
   PUBLIC
     Boost::filesystem
-    Libint2::cxx
     Libxc::xc
     fmt::fmt
     Dahlia::DahliaTools

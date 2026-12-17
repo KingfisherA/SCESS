@@ -7,13 +7,16 @@ from f12_ints import build_mol, GeminalInts
 ein = np.einsum
 
 
-def setup(geom, obs="sto-3g", cabs="cc-pvdz"):
+def setup(geom, obs="sto-3g", cabs="cc-pvdz", geminal="exact"):
+    """geminal: "exact" for the Slater-type geminal SCESS evaluates with libcint, "fit" for the 6-Gaussian fit
+    SCESS used with libint2"""
     mo, both = build_mol(geom, obs, cabs)
     mf = scf.RHF(mo).run(conv_tol=1e-12)
     nO, N, nocc = mo.nao, both.nao, mo.nelectron // 2
     S, T, V = both.intor("int1e_ovlp"), both.intor("int1e_kin"), both.intor("int1e_nuc")
     eri = both.intor("int2e")
-    f12, f12sq, f12g, delsq = GeminalInts(both).all()
+    gi = GeminalInts(both)
+    f12, f12sq, f12g, delsq = gi.exact() if geminal == "exact" else gi.all()
     return dict(mf=mf, nO=nO, N=N, nocc=nocc, S=S, T=T, V=V, eri=eri,
                 f12=f12, f12sq=f12sq, f12g=f12g, delsq=delsq)
 

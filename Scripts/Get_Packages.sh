@@ -4,12 +4,11 @@
 #   sudo Scripts/Get_Packages.sh           # this machine's architecture
 #   sudo Scripts/Get_Packages.sh --x64     # also the amd64 libraries, for ./cmake.sh --arch x64 on an ARM64 machine
 #
-# libint2, Libxc and libcint are not installed here: Scripts/Install-Dependencies.sh builds them from source into
-# ~/opt (the distribution's libint2 lacks the F12 integrals and its Libxc is older than macOS's and Windows's).
-# libgmp-dev is for libint2's generator.
+# libcint and Libxc are not installed here: Scripts/Install-Dependencies.sh builds them from source into ~/opt
+# (the distribution's libcint is built without the F12 integrals and its Libxc is older than macOS's and Windows's).
 set -e
 apt install cmake ninja-build clang lld pkg-config glslc \
-    libboost-dev libboost-filesystem-dev libfmt-dev libopenblas-dev liblapacke-dev libgmp-dev \
+    libboost-dev libboost-filesystem-dev libfmt-dev libopenblas-dev liblapacke-dev \
     libglfw3-dev libglew-dev libglm-dev libfreetype-dev libgtk-3-dev \
     libvulkan-dev mesa-vulkan-drivers
 

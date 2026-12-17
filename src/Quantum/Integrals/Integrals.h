@@ -150,7 +150,7 @@ namespace SCESS::Integrals {
     /**
      * Evaluate all the required integrals for a qunatum calculation on a given molecule.
      * These include the overlap, kinetic, potential and two-electron integrals, over the basis set's functions
-     * (BasisSet::GetNoFunctions()) with libint2 on every hardware thread.
+     * (BasisSet::GetNoFunctions()) with libcint on every hardware thread.
      * @param molecule The molecule to evaluate the integrals on
      * @return Configuration integrals
      */
@@ -158,7 +158,7 @@ namespace SCESS::Integrals {
                                        const std::vector<Atom> &atoms,
                                        const DH::Thread *thread = nullptr);
     //As EvaluateMolecularIntegrals with the hand-written integrals over the Cartesian CGFs (slow; used for basis
-    //sets built from CGFs alone and to test the libint2 integrals)
+    //sets built from CGFs alone and to test the libcint integrals)
     MolInts EvaluateMolecularIntegralsCGF(const BasisSet &basisSet,
                                           const std::vector<Atom> &atoms,
                                           const DH::Thread *thread = nullptr);
@@ -167,7 +167,7 @@ namespace SCESS::Integrals {
     Eigen::MatrixXd OverlapMatrix(const BasisSet &basisSet);
     //
     //The x, y and z electric dipole integrals <m|(r - origin)|n> over the basis functions (without the electron
-    //charge). Needs a basis set with libint2 shells (loaded by name); throws otherwise.
+    //charge). Needs a basis set with shells (loaded by name); throws otherwise.
     std::array<Eigen::MatrixXd, 3> DipoleIntegrals(const BasisSet &basisSet,
                                                    const Eigen::Vector3d &origin = Eigen::Vector3d::Zero());
     //

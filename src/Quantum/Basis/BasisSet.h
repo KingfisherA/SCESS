@@ -3,12 +3,13 @@
 #include<string>
 #include<vector>
 #include<unordered_set>
-#include<libint2.hpp>
 #include<nlohmann/json.hpp>
 //
 #include "CGF.h"
+#include "Shell.h"
 
 namespace SCESS {
+    class Atom;
     class Molecule;
 }
 
@@ -47,13 +48,11 @@ namespace SCESS {
 
         //Loads the parsed JSON file of a basis set
         static nlohmann::json LoadJSON(const std::string &name);
-        //Builds the libint2 shells of a basis set for the given atoms. Shells use solid harmonics unless the basis set
-        //file marks them as Cartesian (gto_cartesian). Throws if an atom has no basis functions or a shell exceeds the
-        //maximum angular momentum libint2 was built with.
-        static std::vector<libint2::Shell> LoadShells(const std::string &name, const std::vector<libint2::Atom> &atoms);
-        static libint2::BasisSet LoadLibIntBasisSet(const std::string &name, const std::vector<libint2::Atom> &atoms) {
-            return libint2::BasisSet(LoadShells(name, atoms));
-        }
+        //Builds the shells of a basis set for the given atoms, atom by atom, every contraction (coefficient array) a
+        //shell of its own. Shells use solid harmonics unless the basis set file marks them as Cartesian
+        //(gto_cartesian). Throws if an atom has no basis functions or a shell exceeds the maximum angular momentum of
+        //the integrals.
+        static std::vector<Shell> LoadShells(const std::string &name, const std::vector<Atom> &atoms);
     };
     //
     //
@@ -88,15 +87,15 @@ namespace SCESS {
         }
         //Number of Cartesian contracted Gaussians (the functions evaluated on grids and rendered)
         size_t GetNoCGFs() const { return mBasisFuncs.size(); }
-        //Number of basis functions of the integrals and orbitals: the libint2 shells, which are solid harmonic
+        //Number of basis functions of the integrals and orbitals: the shells' functions, which are solid harmonic
         //unless the basis set file marks them as Cartesian. For CGF-only basis sets (built with AddCGF) this is the
         //number of CGFs.
         size_t GetNoFunctions() const {
             return HasShells() ? (size_t) mCartesianToSpherical.cols() : mBasisFuncs.size();
         }
-        //True if the basis set was loaded by name so that the libint2 shells (and the CGFs) describe it
+        //True if the basis set was loaded by name so that the shells (and the CGFs) describe it
         bool HasShells() const { return !mShells.empty(); }
-        const std::vector<libint2::Shell> &GetShells() const { return mShells; }
+        const std::vector<Shell> &GetShells() const { return mShells; }
         //T (no. CGFs x no. functions) expresses every basis function in the Cartesian CGFs,
         //phi_s(r) = sum_c T(c, s) phi_c(r). Use it to evaluate orbitals (C_CGF = T C) or basis functions on a grid.
         const Eigen::MatrixXd &CartesianToSpherical() const { return mCartesianToSpherical; }
@@ -111,37 +110,37 @@ namespace SCESS {
         void BuildCartesianToSpherical();
 
         std::vector<CGF> mBasisFuncs;
-        std::vector<libint2::Shell> mShells;
+        std::vector<Shell> mShells;
         Eigen::MatrixXd mCartesianToSpherical;
     };
     //
     //
     class F12BasisSet {
     public:
-        using Shells_T = std::vector<libint2::Shell>;
+        using Shells_T = std::vector<Shell>;
         F12BasisSet() = default;
         F12BasisSet(const F12BasisSet &) = default;
 
         F12BasisSet(const std::string &hfBasisSetName,
-                    const std::string &cabsBasisSetName, const std::vector<libint2::Atom> &molecule) {
-            AddBasisSets(hfBasisSetName, cabsBasisSetName, molecule);
+                    const std::string &cabsBasisSetName, const std::vector<Atom> &atoms) {
+            AddBasisSets(hfBasisSetName, cabsBasisSetName, atoms);
         }
 
         void AddBasisSets(const std::string &hfBasisSetName,
-                          const std::string &cabsBasisSetName, const std::vector<libint2::Atom> &molecule);
+                          const std::string &cabsBasisSetName, const std::vector<Atom> &atoms);
 
         void Clear() { mShells.clear(); }
 
-        const libint2::Shell &GetShell(size_t idx) const {
+        const Shell &GetShell(size_t idx) const {
             return mShells[idx];
         }
 
-        libint2::Shell &GetShell(size_t idx) {
+        Shell &GetShell(size_t idx) {
             return mShells[idx];
         }
 
-        libint2::Shell &operator[](size_t idx) { return mShells[idx]; }
-        const libint2::Shell &operator[](size_t idx) const { return mShells[idx]; }
+        Shell &operator[](size_t idx) { return mShells[idx]; }
+        const Shell &operator[](size_t idx) const { return mShells[idx]; }
 
         size_t GetNoFuncsInShell(size_t idx) const { return mShells[idx].size(); }
 

@@ -1,10 +1,11 @@
 #include <Quantum/Q_PCH.h>
-#include <libint2.hpp>
 #include <atomic>
 #include <exception>
 //
 #include "IntegralsF12.h"
+#include "IntegralsCint.h"
 #include "Quantum/Basis/BasisSet.h"
+#include "Quantum/Molecule.h"
 #include "Tensor/TensorEinsum.h"
 #include "Tensor/TensorOperations.h"
 #include "Dahlia/Tools/Threading.h"
@@ -16,96 +17,88 @@ namespace SCESS::Integrals::F12 {
     //
     //
     using namespace Eigen;
-    using libint2::Shell;
+    using Cint::TwoElectronEvaluator;
     //
     //
     namespace {
-        //Index of the first function of each shell, and the total number of functions, over the first nShells shells
-        std::vector<Index> FirstFunctions(const std::vector<Shell> &shells, size_t nShells, Index *nFuncs = nullptr) {
-            std::vector<Index> first(nShells);
-            Index n = 0;
-            for (size_t s = 0; s < nShells; s++) {
-                first[s] = n;
-                n += (Index) shells[s].size();
-            }
-            if (nFuncs)
-                *nFuncs = n;
-            return first;
-        }
+        //The libcint operator of each two-electron operator: the geminal f12 = -exp(-gamma r12) / gamma gives
+        //  f12 = -Slater(gamma) / gamma,  f12^2 = Slater(2 gamma) / gamma^2,  f12 / r12 = -Yukawa(gamma) / gamma,
+        //  |nabla_1 f12|^2 = exp(-2 gamma r12) = Slater(2 gamma)
+        struct LibcintOperator {
+            Cint::TwoElectron op;
+            double zeta, scale;
+        };
         //
-        libint2::Engine MakeEngine(const std::vector<Shell> &shells, Operator2e op, double gamma) {
-            using libint2::Operator;
-            size_t maxNprim = 0;
-            int maxL = 0;
-            for (const Shell &shell: shells) {
-                maxNprim = std::max(maxNprim, shell.nprim());
-                for (const auto &c: shell.contr)
-                    maxL = std::max(maxL, c.l);
-            }
-            constexpr double precision = std::numeric_limits<double>::epsilon();
-
+        LibcintOperator LibcintOperatorOf(Operator2e op, double gamma) {
             switch (op) {
-                case Operator2e::Coulomb:
-                    return {Operator::coulomb, maxNprim, maxL, 0, precision};
-                case Operator2e::F12:
-                    return {Operator::cgtg, maxNprim, maxL, 0, precision, CalculateSlaterContraction(gamma)};
-                case Operator2e::F12Squared:
-                    return {
-                        Operator::cgtg, maxNprim, maxL, 0, precision,
-                        CalculateSlaterSquaredContraction(CalculateSlaterContraction(gamma))
-                    };
-                case Operator2e::F12Coulomb:
-                    return {Operator::cgtg_x_coulomb, maxNprim, maxL, 0, precision, CalculateSlaterContraction(gamma)};
-                case Operator2e::DelF12Squared:
-                    return {Operator::delcgtg2, maxNprim, maxL, 0, precision, CalculateSlaterContraction(gamma)};
+                case Operator2e::Coulomb: return {Cint::TwoElectron::Coulomb, 0.0, 1.0};
+                case Operator2e::F12: return {Cint::TwoElectron::Slater, gamma, -1.0 / gamma};
+                case Operator2e::F12Squared: return {Cint::TwoElectron::Slater, 2.0 * gamma, 1.0 / (gamma * gamma)};
+                case Operator2e::F12Coulomb: return {Cint::TwoElectron::Yukawa, gamma, -1.0 / gamma};
+                case Operator2e::DelF12Squared: return {Cint::TwoElectron::Slater, 2.0 * gamma, 1.0};
             }
             throw std::invalid_argument("Unknown two-electron operator");
         }
+        //
+        //One operator's integrals over a basis, scaled, with a workspace (integral block and libcint cache) per thread
+        class Quartets {
+        public:
+            Quartets(const Cint::Basis &basis, Operator2e op, double gamma)
+                : mBasis(basis), mOperator(LibcintOperatorOf(op, gamma)),
+                  mEvaluator(basis, mOperator.op, mOperator.zeta), mBuffers(NumComputeThreads()),
+                  mCaches(NumComputeThreads()) {
+            }
+
+            //The integrals of a quartet, column-major (the first shell's functions fastest), or nullptr if every one
+            //is zero. Valid until the thread's next call.
+            const double *Compute(int s1, int s2, int s3, int s4, int thread) {
+                std::vector<double> &buffer = mBuffers[thread], &cache = mCaches[thread];
+                buffer.resize((size_t) (mBasis.Size(s1) * mBasis.Size(s2) * mBasis.Size(s3) * mBasis.Size(s4)));
+                cache.resize(mEvaluator.CacheSize());
+                if (!mEvaluator.Compute(s1, s2, s3, s4, buffer.data(), cache.data()))
+                    return nullptr;
+                if (mOperator.scale != 1.0)
+                    for (double &x: buffer)
+                        x *= mOperator.scale;
+                return buffer.data();
+            }
+
+        private:
+            const Cint::Basis &mBasis;
+            LibcintOperator mOperator;
+            TwoElectronEvaluator mEvaluator;
+            std::vector<std::vector<double> > mBuffers, mCaches;
+        };
         //
         //Shell quartets whose Schwarz bound is below this are skipped, which leaves out integrals of at most this size
         constexpr double SCHWARZ_THRESHOLD = 1e-14;
         //
         //Q(s1, s2) = sqrt(max |(ab|cd)|) over the functions of the quartet (s1 s2|s1 s2), so that
-        //|(ab|cd)| <= Q(s1, s2) Q(s3, s4) for every quartet (s1 s2|s3 s4) by the Cauchy-Schwarz inequality, which
-        //needs the operator to be a definite kernel (see IsDefinite).
-        MatrixXd SchwarzFactors(const std::vector<Shell> &shells, size_t nShells, std::vector<libint2::Engine> &engines) {
-            MatrixXd Q = MatrixXd::Zero((Index) nShells, (Index) nShells);
-            ParallelForDynamic(nShells, [&](size_t s1, int thread) {
-                libint2::Engine &engine = engines[thread];
-                for (size_t s2 = 0; s2 <= s1; s2++) {
-                    engine.compute(shells[s1], shells[s2], shells[s1], shells[s2]);
-                    const double *ints = engine.results()[0];
+        //|(ab|cd)| <= Q(s1, s2) Q(s3, s4) for every quartet (s1 s2|s3 s4) by the Cauchy-Schwarz inequality. This needs
+        //the operator to be a definite kernel, which every operator here is: 1/r12, exp(-zeta r12) and
+        //exp(-zeta r12) / r12 have positive Fourier transforms (4 pi / k^2, 8 pi zeta / (k^2 + zeta^2)^2 and
+        //4 pi / (k^2 + zeta^2)), and a constant factor does not change the bound.
+        MatrixXd SchwarzFactors(const Cint::Basis &basis, Quartets &quartets) {
+            const int nShells = basis.NumShells();
+            MatrixXd Q = MatrixXd::Zero(nShells, nShells);
+            ParallelForDynamic((size_t) nShells, [&](size_t item, int thread) {
+                const int s1 = (int) item;
+                for (int s2 = 0; s2 <= s1; s2++) {
+                    const double *ints = quartets.Compute(s1, s2, s1, s2, thread);
                     double largest = 0.0;
                     if (ints != nullptr) {
-                        const size_t n = shells[s1].size() * shells[s2].size();
-                        for (size_t f = 0; f < n * n; f++)
+                        const Index n = basis.Size(s1) * basis.Size(s2);
+                        for (Index f = 0; f < n * n; f++)
                             largest = std::max(largest, std::abs(ints[f]));
                     }
-                    Q((Index) s1, (Index) s2) = Q((Index) s2, (Index) s1) = std::sqrt(largest);
+                    Q(s1, s2) = Q(s2, s1) = std::sqrt(largest);
                 }
             });
             return Q;
         }
         //
-        //Whether the operator is a positive (or negative) definite kernel, so that its integrals can be Schwarz
-        //screened. 1/r12 is; so are f12, f12^2 and f12/r12, as every Gaussian of the fit of the Slater geminal has a
-        //coefficient of the same sign (CalculateSlaterContraction) and a Gaussian (times 1/r12) has a positive Fourier
-        //transform. |del f12|^2, a sum of r12^2 exp(-a r12^2) terms, is not.
-        bool IsDefinite(Operator2e op) {
-            return op != Operator2e::DelF12Squared;
-        }
-        //
         const char *ProfileName(Operator2e op, const char *coulomb, const char *other) {
             return op == Operator2e::Coulomb ? coulomb : other;
-        }
-        //
-        //One engine per thread: libint2 engines are not thread-safe
-        std::vector<libint2::Engine> MakeEngines(const std::vector<Shell> &shells, Operator2e op, double gamma) {
-            std::vector<libint2::Engine> engines;
-            engines.reserve(NumComputeThreads());
-            for (int t = 0; t < NumComputeThreads(); t++)
-                engines.push_back(MakeEngine(shells, op, gamma));
-            return engines;
         }
     }
     //
@@ -113,52 +106,47 @@ namespace SCESS::Integrals::F12 {
     TEITensor AOTwoElectronTensor(const std::vector<Shell> &shells, size_t nShells, Operator2e op, double gamma,
                                   const DH::Thread *thread) {
         SCESS_PROFILE_SCOPE(ProfileName(op, "Integrals/AO ERIs", "Integrals/AO F12 integrals"));
-        Index nbf = 0;
-        const std::vector<Index> first = FirstFunctions(shells, nShells, &nbf);
+        const Cint::Basis basis(shells, nShells);
+        const Index nbf = basis.NumFunctions();
+        const int n = basis.NumShells();
 
         TEITensor tei(nbf, nbf, nbf, nbf);
         // Screened shell quartets are skipped below so must already be zero
         tei.setZero();
 
-        std::vector<libint2::Engine> engines = MakeEngines(shells, op, gamma);
-        const bool screen = IsDefinite(op);
-        const MatrixXd Q = screen ? SchwarzFactors(shells, nShells, engines) : MatrixXd();
+        Quartets quartets(basis, op, gamma);
+        const MatrixXd Q = SchwarzFactors(basis, quartets);
 
         //Unique shell quartets s1 >= s2, s1 >= s3 >= s4 and (s1 s2) >= (s3 s4). Every quartet is written by the item
         //of its largest shell alone, so the threads never write to the same elements. The largest (most expensive)
         //items are handed out first.
-        ParallelForDynamic(nShells, [&](size_t item, int threadIdx) {
+        ParallelForDynamic((size_t) n, [&](size_t item, int threadIdx) {
             if (thread && thread->ShouldStop())
                 return;
-            const size_t s1 = nShells - 1 - item;
-            libint2::Engine &engine = engines[threadIdx];
-            const auto &results = engine.results();
-
-            const Index n1 = (Index) shells[s1].size(), bf1 = first[s1];
-            for (size_t s2 = 0; s2 <= s1; s2++) {
-                const Index n2 = (Index) shells[s2].size(), bf2 = first[s2];
-                for (size_t s3 = 0; s3 <= s1; s3++) {
-                    const Index n3 = (Index) shells[s3].size(), bf3 = first[s3];
-                    const size_t s4Max = s3 == s1 ? s2 : s3;
-                    for (size_t s4 = 0; s4 <= s4Max; s4++) {
-                        const Index n4 = (Index) shells[s4].size(), bf4 = first[s4];
-                        if (screen && Q((Index) s1, (Index) s2) * Q((Index) s3, (Index) s4) < SCHWARZ_THRESHOLD)
+            const int s1 = n - 1 - (int) item;
+            const Index n1 = basis.Size(s1), bf1 = basis.First(s1);
+            for (int s2 = 0; s2 <= s1; s2++) {
+                const Index n2 = basis.Size(s2), bf2 = basis.First(s2);
+                for (int s3 = 0; s3 <= s1; s3++) {
+                    const Index n3 = basis.Size(s3), bf3 = basis.First(s3);
+                    const int s4Max = s3 == s1 ? s2 : s3;
+                    for (int s4 = 0; s4 <= s4Max; s4++) {
+                        const Index n4 = basis.Size(s4), bf4 = basis.First(s4);
+                        if (Q(s1, s2) * Q(s3, s4) < SCHWARZ_THRESHOLD)
                             continue;
-
-                        engine.compute(shells[s1], shells[s2], shells[s3], shells[s4]);
-                        const double *ints = results[0];
+                        const double *ints = quartets.Compute(s1, s2, s3, s4, threadIdx);
                         if (ints == nullptr)
                             continue;
 
-                        for (Index f1 = 0, f1234 = 0; f1 < n1; f1++) {
-                            const Index i = bf1 + f1;
-                            for (Index f2 = 0; f2 < n2; f2++) {
-                                const Index j = bf2 + f2;
-                                for (Index f3 = 0; f3 < n3; f3++) {
-                                    const Index k = bf3 + f3;
-                                    for (Index f4 = 0; f4 < n4; f4++, f1234++) {
-                                        const Index l = bf4 + f4;
-                                        const double value = ints[f1234];
+                        for (Index f4 = 0, f = 0; f4 < n4; f4++) {
+                            const Index l = bf4 + f4;
+                            for (Index f3 = 0; f3 < n3; f3++) {
+                                const Index k = bf3 + f3;
+                                for (Index f2 = 0; f2 < n2; f2++) {
+                                    const Index j = bf2 + f2;
+                                    for (Index f1 = 0; f1 < n1; f1++, f++) {
+                                        const Index i = bf1 + f1;
+                                        const double value = ints[f];
                                         tei(i, j, k, l) = tei(j, i, k, l) = tei(i, j, l, k) = tei(j, i, l, k) = value;
                                         tei(k, l, i, j) = tei(l, k, i, j) = tei(k, l, j, i) = tei(l, k, j, i) = value;
                                     }
@@ -184,35 +172,34 @@ namespace SCESS::Integrals::F12 {
                                        const MatrixXd &C3, AOSpace space4,
                                        double gamma) {
         SCESS_PROFILE_SCOPE(ProfileName(op, "Integrals/Half transformed ERIs", "Integrals/Half transformed F12 integrals"));
-        const std::vector<Shell> &shells = basisSet.GetShells();
-        const size_t nShells = shells.size();
-        Index N = 0;
-        const std::vector<Index> first = FirstFunctions(shells, nShells, &N);
+        const Cint::Basis basis(basisSet.GetShells());
+        const int nShells = basis.NumShells();
+        const Index N = basis.NumFunctions();
 
         if (C1.rows() != N || C3.rows() != N)
             throw std::invalid_argument("HalfTransformTwoElectron: the coefficients need one row per basis function");
 
         //Shells (and number of functions) spanned by an AO index
-        auto Shells = [&](AOSpace space) { return space == AOSpace::OBS ? basisSet.GetNoHFShells() : nShells; };
+        auto Shells = [&](AOSpace space) { return space == AOSpace::OBS ? (int) basisSet.GetNoHFShells() : nShells; };
         auto Funcs = [&](AOSpace space) { return space == AOSpace::OBS ? (Index) basisSet.GetNoHFFuncs() : N; };
-        const size_t nShells2 = Shells(space2), nShells4 = Shells(space4);
+        const int nShells2 = Shells(space2), nShells4 = Shells(space4);
         const Index N2 = Funcs(space2), N4 = Funcs(space4);
 
         //Shells with a non-zero coefficient
         auto ActiveShells = [&](const MatrixXd &C) {
-            std::vector<size_t> active;
-            for (size_t s = 0; s < nShells; s++)
-                if (C.cols() > 0 && C.middleRows(first[s], (Index) shells[s].size()).cwiseAbs().maxCoeff() > 0.0)
+            std::vector<int> active;
+            for (int s = 0; s < nShells; s++)
+                if (C.cols() > 0 && C.middleRows(basis.First(s), basis.Size(s)).cwiseAbs().maxCoeff() > 0.0)
                     active.push_back(s);
             return active;
         };
-        const std::vector<size_t> active1 = ActiveShells(C1), active3 = ActiveShells(C3);
+        const std::vector<int> active1 = ActiveShells(C1), active3 = ActiveShells(C3);
 
         //(mu nu|lam sig) = (lam sig|mu nu) so when the two electrons are transformed alike only the quartets with
         //s1 <= s3 are needed: H is then the half with s1 < s3, plus half the s1 = s3 part, plus its transpose
         const bool symmetric = space2 == space4 && C1.cols() == C3.cols() && C1 == C3;
 
-        std::vector<std::pair<size_t, size_t> > pairs13;
+        std::vector<std::pair<int, int> > pairs13;
         for (size_t a = 0; a < active1.size(); a++)
             for (size_t b = symmetric ? a : 0; b < active3.size(); b++)
                 pairs13.emplace_back(active1[a], active3[b]);
@@ -225,49 +212,43 @@ namespace SCESS::Integrals::F12 {
         H.setZero();
         double *h = H.data();
 
-        std::vector<libint2::Engine> engines = MakeEngines(shells, op, gamma);
+        Quartets quartets(basis, op, gamma);
         std::vector<std::vector<double> > buffers(NumComputeThreads());
-        const bool screen = IsDefinite(op);
-        const MatrixXd Q = screen ? SchwarzFactors(shells, nShells, engines) : MatrixXd();
+        const MatrixXd Q = SchwarzFactors(basis, quartets);
 
         //Each item owns the block of H with nu in shell s2 and sig in shell s4, so the threads never write to the same
         //elements
-        ParallelForDynamic(nShells2 * nShells4, [&](size_t item, int thread) {
-            const size_t s2 = item / nShells4, s4 = item % nShells4;
-            const Index n2 = (Index) shells[s2].size(), bf2 = first[s2];
-            const Index n4 = (Index) shells[s4].size(), bf4 = first[s4];
-
-            libint2::Engine &engine = engines[thread];
-            const auto &results = engine.results();
+        ParallelForDynamic((size_t) nShells2 * nShells4, [&](size_t item, int thread) {
+            const int s2 = (int) (item / nShells4), s4 = (int) (item % nShells4);
+            const Index n2 = basis.Size(s2), bf2 = basis.First(s2);
+            const Index n4 = basis.Size(s4), bf4 = basis.First(s4);
             std::vector<double> &Y = buffers[thread];
 
             for (const auto &[s1, s3]: pairs13) {
-                const Index n1 = (Index) shells[s1].size(), bf1 = first[s1];
-                const Index n3 = (Index) shells[s3].size(), bf3 = first[s3];
+                const Index n1 = basis.Size(s1), bf1 = basis.First(s1);
+                const Index n3 = basis.Size(s3), bf3 = basis.First(s3);
                 const double weight = symmetric && s1 == s3 ? 0.5 : 1.0;
-                if (screen && Q((Index) s1, (Index) s2) * Q((Index) s3, (Index) s4) < SCHWARZ_THRESHOLD)
+                if (Q(s1, s2) * Q(s3, s4) < SCHWARZ_THRESHOLD)
                     continue;
-
-                engine.compute(shells[s1], shells[s2], shells[s3], shells[s4]);
-                const double *ints = results[0];
+                const double *ints = quartets.Compute(s1, s2, s3, s4, thread);
                 if (ints == nullptr)
                     continue;
 
                 //Y(p, f2, f3, f4) = sum_f1 C1(mu, p) (mu nu|lam sig)
                 Y.assign(P * n2 * n3 * n4, 0.0);
-                for (Index f1 = 0, f1234 = 0; f1 < n1; f1++) {
-                    const double *c1 = C1r.data() + (bf1 + f1) * P;
-                    for (Index f2 = 0; f2 < n2; f2++)
-                        for (Index f3 = 0; f3 < n3; f3++)
-                            for (Index f4 = 0; f4 < n4; f4++, f1234++) {
-                                const double value = weight * ints[f1234];
+                for (Index f4 = 0, f = 0; f4 < n4; f4++)
+                    for (Index f3 = 0; f3 < n3; f3++)
+                        for (Index f2 = 0; f2 < n2; f2++) {
+                            double *y = Y.data() + P * (f2 + n2 * (f3 + n3 * f4));
+                            for (Index f1 = 0; f1 < n1; f1++, f++) {
+                                const double value = weight * ints[f];
                                 if (value == 0.0)
                                     continue;
-                                double *y = Y.data() + P * (f2 + n2 * (f3 + n3 * f4));
+                                const double *c1 = C1r.data() + (bf1 + f1) * P;
                                 for (Index p = 0; p < P; p++)
                                     y[p] += c1[p] * value;
                             }
-                }
+                        }
 
                 //H(p, nu, r, sig) += sum_f3 C3(lam, r) Y(p, f2, f3, f4)
                 for (Index f4 = 0; f4 < n4; f4++)
@@ -310,50 +291,44 @@ namespace SCESS::Integrals::F12 {
     //
     MatrixXd CoulombMatrix(const F12BasisSet &basisSet, const MatrixXd &D_OBS) {
         SCESS_PROFILE_SCOPE("Integrals/OBS + CABS Coulomb matrix");
-        const std::vector<Shell> &shells = basisSet.GetShells();
-        const size_t nShells = shells.size(), nOBSShells = basisSet.GetNoHFShells();
-        Index N = 0;
-        const std::vector<Index> first = FirstFunctions(shells, nShells, &N);
+        const Cint::Basis basis(basisSet.GetShells());
+        const int nShells = basis.NumShells(), nOBSShells = (int) basisSet.GetNoHFShells();
+        const Index N = basis.NumFunctions();
 
         MatrixXd J = MatrixXd::Zero(N, N);
-        std::vector<libint2::Engine> engines = MakeEngines(shells, Operator2e::Coulomb, 1.0);
-        const MatrixXd Q = SchwarzFactors(shells, nShells, engines);
+        Quartets quartets(basis, Operator2e::Coulomb, 1.0);
+        const MatrixXd Q = SchwarzFactors(basis, quartets);
 
         //Each item (s1 >= s2) owns the J blocks (s1, s2) and (s2, s1)
-        std::vector<std::pair<size_t, size_t> > pairs12;
-        for (size_t s1 = 0; s1 < nShells; s1++)
-            for (size_t s2 = 0; s2 <= s1; s2++)
+        std::vector<std::pair<int, int> > pairs12;
+        for (int s1 = 0; s1 < nShells; s1++)
+            for (int s2 = 0; s2 <= s1; s2++)
                 pairs12.emplace_back(s1, s2);
 
         ParallelForDynamic(pairs12.size(), [&](size_t item, int thread) {
             const auto [s1, s2] = pairs12[item];
-            const Index n1 = (Index) shells[s1].size(), bf1 = first[s1];
-            const Index n2 = (Index) shells[s2].size(), bf2 = first[s2];
-            libint2::Engine &engine = engines[thread];
-            const auto &results = engine.results();
+            const Index n1 = basis.Size(s1), bf1 = basis.First(s1);
+            const Index n2 = basis.Size(s2), bf2 = basis.First(s2);
 
             MatrixXd block = MatrixXd::Zero(n1, n2);
             //(mu nu|lam sig) = (mu nu|sig lam) and D is symmetric so s3 > s4 counts for both orders
-            for (size_t s3 = 0; s3 < nOBSShells; s3++)
-                for (size_t s4 = 0; s4 <= s3; s4++) {
-                    const Index n3 = (Index) shells[s3].size(), bf3 = first[s3];
-                    const Index n4 = (Index) shells[s4].size(), bf4 = first[s4];
+            for (int s3 = 0; s3 < nOBSShells; s3++)
+                for (int s4 = 0; s4 <= s3; s4++) {
+                    const Index n3 = basis.Size(s3), bf3 = basis.First(s3);
+                    const Index n4 = basis.Size(s4), bf4 = basis.First(s4);
                     const double factor = s3 == s4 ? 1.0 : 2.0;
-                    if (Q((Index) s1, (Index) s2) * Q((Index) s3, (Index) s4) < SCHWARZ_THRESHOLD)
+                    if (Q(s1, s2) * Q(s3, s4) < SCHWARZ_THRESHOLD)
                         continue;
-
-                    engine.compute(shells[s1], shells[s2], shells[s3], shells[s4]);
-                    const double *ints = results[0];
+                    const double *ints = quartets.Compute(s1, s2, s3, s4, thread);
                     if (ints == nullptr)
                         continue;
 
-                    for (Index f1 = 0, f1234 = 0; f1 < n1; f1++)
-                        for (Index f2 = 0; f2 < n2; f2++) {
-                            double sum = 0.0;
-                            for (Index f3 = 0; f3 < n3; f3++)
-                                for (Index f4 = 0; f4 < n4; f4++, f1234++)
-                                    sum += ints[f1234] * D_OBS(bf3 + f3, bf4 + f4);
-                            block(f1, f2) += factor * sum;
+                    for (Index f4 = 0, f = 0; f4 < n4; f4++)
+                        for (Index f3 = 0; f3 < n3; f3++) {
+                            const double d = factor * D_OBS(bf3 + f3, bf4 + f4);
+                            for (Index f2 = 0; f2 < n2; f2++)
+                                for (Index f1 = 0; f1 < n1; f1++, f++)
+                                    block(f1, f2) += ints[f] * d;
                         }
                 }
 
@@ -362,6 +337,19 @@ namespace SCESS::Integrals::F12 {
         });
 
         return J;
+    }
+    //
+    //
+    MatrixXd CalculateOverlapMatrix(const F12BasisSet &basisSet) {
+        return Cint::OneElectronMatrix(Cint::Basis(basisSet.GetShells()), Cint::OneElectron::Overlap);
+    }
+    //
+    MatrixXd CalculateKineticMatrix(const F12BasisSet &basisSet) {
+        return Cint::OneElectronMatrix(Cint::Basis(basisSet.GetShells()), Cint::OneElectron::Kinetic);
+    }
+    //
+    MatrixXd CalculateNuclearMatrix(const F12BasisSet &basisSet, const std::vector<Atom> &atoms) {
+        return Cint::OneElectronMatrix(Cint::Basis(basisSet.GetShells(), atoms), Cint::OneElectron::Nuclear);
     }
     //
     //

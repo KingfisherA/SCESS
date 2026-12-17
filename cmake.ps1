@@ -26,7 +26,7 @@
 #   - sets VCPKG_ROOT to Dahlia's vcpkg checkout (Dahlia's Libraries/vcpkg) unless already set, and
 #     bootstraps it if needed. vcpkg.json here pins the same baseline as Dahlia's, so glm and Boost
 #     match the ones Dahlia was built with.
-#   - checks that libint2, Libxc, OpenBLAS and libcint are installed in SCESS_DEPS_DIR
+#   - checks that libcint, Libxc and OpenBLAS are installed in SCESS_DEPS_DIR
 #     (Scripts/Install-Dependencies.ps1)
 #   - sets DH_MESA_DIR to Mesa's software renderers (Dahlia's Scripts/Install-Mesa.ps1), for
 #     -DSCESS_USE_MESA=ON
@@ -35,8 +35,7 @@
 #     with clang-cl), -DSCESS_DAHLIA_INSTALL_DIR and -DSCESS_DEPS_DIR unless they were given.
 #     Everything is compiled with clang-cl, VS's "C++ Clang Compiler for Windows" component: SCESS,
 #     its vcpkg libraries and those of Scripts/Install-Dependencies.ps1, and Dahlia (its own
-#     cmake.ps1). MSVC's own compiler would also need over 13 GB of memory for libint2's engine
-#     header (its Boost.Preprocessor dispatch), in every source using it.
+#     cmake.ps1).
 #
 # Environment variables it reads:
 #   DAHLIA_INSTALL_DIR  the installed Dahlia (default: ..\Dahlia\install)
@@ -243,10 +242,10 @@ try {
     # Mesa software rendering (Dahlia's Scripts/Install-Mesa.ps1), used with -DSCESS_USE_MESA=ON
     $env:DH_MESA_DIR = "C:\Mesa\$VulkanSdkArch"
 
-    # libint2, Libxc, OpenBLAS and libcint (Scripts/Install-Dependencies.ps1)
+    # libcint, Libxc and OpenBLAS (Scripts/Install-Dependencies.ps1)
     $depsDir = if ($env:SCESS_DEPS_DIR) { $env:SCESS_DEPS_DIR } else { "C:\SCESSDeps\$VulkanSdkArch" }
     $depsDir = [System.IO.Path]::GetFullPath($depsDir)
-    if (-not (Test-Path (Join-Path $depsDir 'lib\int2.lib'))) {
+    if (-not (Test-Path (Join-Path $depsDir 'lib\cint.lib'))) {
         throw "SCESS's dependencies are not installed in $depsDir. Install them with " +
               "Scripts\Install-Dependencies.ps1, or set SCESS_DEPS_DIR to where they are."
     }

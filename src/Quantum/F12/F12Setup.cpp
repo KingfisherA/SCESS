@@ -42,7 +42,7 @@ namespace SCESS::F12 {
             throw std::runtime_error("F12 methods require a closed-shell singlet (an even number of electrons)");
 
         auto ShouldStop = [thread]() { return thread && thread->ShouldStop(); };
-        auto atoms = mol.GetAtomsLibInt();
+        auto atoms = mol.GetAtoms();
 
         F12Calculation calc;
         calc.basisSet = F12BasisSet(obsName, cabsName, atoms);

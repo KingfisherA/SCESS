@@ -1,9 +1,9 @@
 #pragma once
-#include<libint2/atom.h>
-#include<libint2/shell.h>
 #include "Integrals.h"
+#include "Quantum/Basis/Shell.h"
 
 namespace SCESS {
+    class Atom;
     class F12BasisSet;
 }
 
@@ -17,8 +17,6 @@ namespace SCESS::Integrals::F12 {
     //
     //
     using TEITensor = Eigen::Tensor<double, 4>;
-    using LibIntCGF = std::vector<std::pair<double, double> >;
-    using AtomListLI = std::vector<libint2::Atom>;
     //
     //
     struct F12Integrals {
@@ -49,8 +47,8 @@ namespace SCESS::Integrals::F12 {
         TEITensor eri_oxpq;
     };
     //
-    //Two-electron operators of the F12 methods. The geminal is the Gaussian-contracted Slater function
-    //f12 = -exp(-gamma r12) / gamma
+    //Two-electron operators of the F12 methods. The geminal is the Slater function f12 = -exp(-gamma r12) / gamma,
+    //whose integrals libcint evaluates exactly (Integrals::Cint)
     enum class Operator2e { Coulomb, F12, F12Squared, F12Coulomb, DelF12Squared };
     //
     //Functions an AO index runs over: the OBS functions (which come first) or every OBS + CABS function
@@ -60,7 +58,7 @@ namespace SCESS::Integrals::F12 {
      * AO integrals (mu nu | lam sig) in chemists' notation over the first nShells shells, evaluated on every
      * hardware thread with the 8-fold permutational symmetry of the (real, symmetric) operators
      */
-    TEITensor AOTwoElectronTensor(const std::vector<libint2::Shell> &shells, size_t nShells, Operator2e op,
+    TEITensor AOTwoElectronTensor(const std::vector<Shell> &shells, size_t nShells, Operator2e op,
                                   double gamma = 1.0, const DH::Thread *thread = nullptr);
     //
     //AO ERIs (mu nu | lam sig) over the OBS functions only
@@ -87,16 +85,11 @@ namespace SCESS::Integrals::F12 {
     Eigen::MatrixXd CoulombMatrix(const F12BasisSet &basisSet, const Eigen::MatrixXd &D_OBS);
     //
     //
-    MolInts EvaluateMolecularIntegrals(const F12BasisSet &basisSet, const AtomListLI &atoms);
-    MolInts ExtractHFIntegrals(const MolInts &f12MolInts, long startIdx, long hfBasisSetSize);
-    //
+    //Overlap, kinetic and nuclear attraction matrices over every OBS + CABS function
     Eigen::MatrixXd CalculateOverlapMatrix(const F12BasisSet &basisSet);
-    Eigen::MatrixXd CalculateNuclearMatrix(const F12BasisSet &basisSet, const AtomListLI &atoms);
+    Eigen::MatrixXd CalculateNuclearMatrix(const F12BasisSet &basisSet, const std::vector<Atom> &atoms);
     Eigen::MatrixXd CalculateKineticMatrix(const F12BasisSet &basisSet);
-    TEITensor TwoElectronRepulsionTensor(const F12BasisSet &basisSet);
     //
-    //Chemist's notation
-    F12Integrals EvaluateF12Integrals(const F12BasisSet &basisSet, double gamma = 1.0);
     /**
      * Import an integral file from MRCC
      * @param fileName The file path of integral dump to read from
@@ -105,32 +98,6 @@ namespace SCESS::Integrals::F12 {
      */
     void ImportF12IntegralsMRCC(const std::string &fileName, uint32_t nbf, F12Integrals &f12Ints, TEITensor &eri);
     //
-    LibIntCGF CalculateSlaterContraction(double gamma = 1.0);
-    LibIntCGF CalculateSlaterSquaredContraction(const LibIntCGF &slaterContraction);
-    //
-    /**
-     * Evaluate the integral (ij | exp(-gamma * r12) | kl) for a Gaussian-contracted Slater type f(12)
-     * @param basisSet Basis set to calculate matrix elements for
-     * @param gamma The exponent of the f(12) correlation factor
-     * @return A tensor of the required integrals
-     */
-    TEITensor TwoElectronCGFF12Tensor(const F12BasisSet &basisSet, const LibIntCGF &cgf);
-    //
-    /**
-     * Evaluate the integral (ij | exp(-gamma * r12) * 1/r12 | kl) for a Gaussian-contracted Slater type f(12)
-     * @param basisSet Basis set to calculate matrix elements for
-     * @param gamma The exponent of the f(12) correlation factor
-     * @return A tensor of the required integrals
-     */
-    TEITensor TwoElectronCGFF12RepulsionTensor(const F12BasisSet &basisSet, const LibIntCGF &cgf);
-    //
-    /**
-     * Evaluate the integral (ij | |Del exp(-gamma * r12)|^2 | kl) for a Gaussian-contracted Slater type f(12)
-     * @param basisSet
-     * @param cgf
-     * @return
-     */
-    TEITensor TwoElectronCGFDelF12SquaredTensor(const F12BasisSet &basisSet, const LibIntCGF &cgf);
     //
     //
 }

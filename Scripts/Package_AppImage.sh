@@ -1,5 +1,5 @@
 #!/bin/sh
-# Makes the SCESS AppImage, with Dahlia (../Dahlia), libint2, Libxc, libcint and the other
+# Makes the SCESS AppImage, with Dahlia (../Dahlia), Libxc, libcint and the other
 # libraries bundled:
 #
 #   Scripts/Package_AppImage.sh [--arch arm64|x64]
@@ -11,8 +11,8 @@
 # It runs in the Ubuntu 24.04 build container (../Dahlia/packaging/appimage/container.sh, which
 # needs podman or docker) so the AppImage runs on distributions as old as that. On an ARM64 machine
 # --arch x64 cross-compiles, as cmake.sh --arch x64 does, and runs the x64 linuxdeploy under qemu
-# (qemu-user-binfmt on the host). The first run builds libint2, Libxc and libcint for the container
-# (Scripts/Install-Dependencies.sh, a few hours) into build-appimage-<arch>/deps; later runs reuse them.
+# (qemu-user-binfmt on the host). The first run builds Libxc and libcint for the container
+# (Scripts/Install-Dependencies.sh, a few minutes) into build-appimage-<arch>/deps; later runs reuse them.
 set -eu
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 DAHLIA="$(cd "$ROOT/../Dahlia" 2>/dev/null && pwd)" || {
@@ -50,16 +50,17 @@ mkdir -p "$OUT"
 # ---- Dahlia ---------------------------------------------------------------------------------------
 "$DAHLIA/packaging/appimage/build-dahlia.sh" --arch "$ARCH" --build "$OUT/dahlia-build" --prefix "$OUT/dahlia"
 
-# ---- libint2, Libxc, libcint (once) ---------------------------------------------------------------
-if [ ! -f "$DEPS/libint2-am6/lib/libint2.a" ] || [ ! -d "$DEPS/libxc" ] || [ ! -d "$DEPS/libcint" ]; then
-    "$ROOT/Scripts/Install-Dependencies.sh" --arch "$ARCH" --prefix "$DEPS" --max-am 6 ${JOBS:+--jobs "$JOBS"}
+# ---- Libxc, libcint (once) ------------------------------------------------------------------------
+# Also rebuilt when libcint is from an earlier SCESS, built without the F12 integrals
+CINT_LIB="$(find "$DEPS/libcint" -name libcint.a 2>/dev/null | head -n 1)"
+if [ ! -d "$DEPS/libxc" ] || [ -z "$CINT_LIB" ] || ! grep -qa int2e_stg_sph "$CINT_LIB"; then
+    "$ROOT/Scripts/Install-Dependencies.sh" --arch "$ARCH" --prefix "$DEPS" ${JOBS:+--jobs "$JOBS"}
 fi
 
 # ---- SCESS ----------------------------------------------------------------------------------------
 DAHLIA_INSTALL_DIR="$OUT/dahlia" "$ROOT/cmake.sh" --arch "$ARCH" -S "$ROOT" -B "$OUT/build" -G Ninja \
     -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr \
     "-DSCESS_DAHLIA_INSTALL_DIR=$OUT/dahlia" \
-    "-DSCESS_LIBINT2_ROOT=$DEPS/libint2-am6" \
     "-DSCESS_LIBCINT_ROOT=$DEPS/libcint" \
     "-DSCESS_LIBXC_ROOT=$DEPS/libxc"
 "$ROOT/cmake.sh" --build "$OUT/build" ${JOBS:+-j "$JOBS"}

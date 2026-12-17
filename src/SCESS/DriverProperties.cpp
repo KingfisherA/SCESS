@@ -100,7 +100,7 @@ bool ReportProperties(const Outcome &outcome, const Molecule &mol,
     return false;
   }
 
-  // Dipole moments need libint2 shells (basis sets loaded by name)
+  // Dipole moments need shells (basis sets loaded by name)
   std::optional<std::array<Eigen::MatrixXd, 3>> mu;
   if (outcome.basis && outcome.basis->HasShells())
     mu = Integrals::DipoleIntegrals(*outcome.basis);

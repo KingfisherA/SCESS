@@ -28,11 +28,11 @@ namespace SCESS::Gradients {
     //
     /**
      * Analytic gradient of a converged RHF or UHF wavefunction (wfn.isUHF selects which), including the nuclear
-     * repulsion. Uses the first derivative integrals of libint2:
+     * repulsion. Uses the first derivative integrals of libcint:
      *   dE/dx = sum D (dh/dx) + 1/2 sum Gamma (d(mn|ls)/dx) - sum W (dS/dx) + dVnn/dx
      * with the total density D, the two-particle density Gamma of the determinant and the energy-weighted density W.
      * The two-electron derivatives are contracted shell quartet by shell quartet, so no derivative tensor is stored.
-     * @param basis A basis set loaded by name (with libint2 shells) on the same molecule as the wavefunction
+     * @param basis A basis set loaded by name (with shells) on the same molecule as the wavefunction
      * @return An empty optional if the calculation was stopped
      */
     std::optional<Gradient> SCF(const Molecule &molecule, const BasisSet &basis, const HF::HF_Wfn &wfn,

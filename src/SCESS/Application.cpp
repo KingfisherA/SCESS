@@ -14,7 +14,6 @@
 //
 #include "Quantum/Basis/BasisSet.h"
 #include "Quantum/ForceField/Minimiser.h"
-#include "Quantum/Integrals/IntegralsLibInt.h"
 #include "Quantum/IO/MoleculeIO.h"
 #include "Quantum/Molecule.h"
 //
@@ -94,33 +93,27 @@ int main(int argc, char *argv[]) {
       const int failures = Tests::RunFileFormatTests();
       return failures == 0 ? 0 : 1;
     }
-    Integrals::LibInt::InitLibInt();
     // "test qed" runs only the DHF QED tests
     if (args.size() > 1 && boost::algorithm::iequals(args[1], "qed")) {
       const int failures = Tests::RunQEDTests();
-      Integrals::LibInt::CloseLibInt();
       return failures == 0 ? 0 : 1;
     }
     // "test density" runs only the density, grid and cube tests
     if (args.size() > 1 && boost::algorithm::iequals(args[1], "density")) {
       const int failures = Tests::RunDensityTests();
-      Integrals::LibInt::CloseLibInt();
       return failures == 0 ? 0 : 1;
     }
     // "test excited" runs only the excited state tests
     if (args.size() > 1 && boost::algorithm::iequals(args[1], "excited")) {
       const int failures = Tests::RunExcitedTests();
-      Integrals::LibInt::CloseLibInt();
       return failures == 0 ? 0 : 1;
     }
     // "test cas" runs only the CASCI / CASSCF tests
     if (args.size() > 1 && boost::algorithm::iequals(args[1], "cas")) {
       const int failures = Tests::RunMCSCFTests();
-      Integrals::LibInt::CloseLibInt();
       return failures == 0 ? 0 : 1;
     }
     const int failures = Tests::RunRegressionTests();
-    Integrals::LibInt::CloseLibInt();
     if (Profile::IsEnabled())
       fmt::print("\n{}", Profile::Report());
     return failures == 0 ? 0 : 1;
@@ -665,8 +658,6 @@ int main(int argc, char *argv[]) {
     fmt::print(fg(fmt::color::green), "UFF force field\n");
   }
 
-  Integrals::LibInt::InitLibInt();
-
   Molecule mol;
   const char *moleculeName = nullptr;
   std::string xyzName;
@@ -806,7 +797,6 @@ int main(int argc, char *argv[]) {
     } catch (const std::exception &e) {
       fmt::print(fg(fmt::color::crimson), "UFF pre-optimisation failed: {}\n",
                  e.what());
-      Integrals::LibInt::CloseLibInt();
       return 1;
     }
   }
@@ -819,7 +809,6 @@ int main(int argc, char *argv[]) {
         Driver::OptimiseGeometry(selectedMethod, selectedBasisSet.c_str(),
                                  cabsBasisSet, mol, moleculeName, convergence,
                                  dhfOptions, active, ccOptions, casOptions);
-    Integrals::LibInt::CloseLibInt();
     if (Profile::IsEnabled())
       fmt::print("\n{}", Profile::Report());
     return converged ? 0 : 1;
@@ -920,18 +909,14 @@ int main(int argc, char *argv[]) {
     std::string stem = selectedMol == MoleculeEnum::XYZ ? xyzName : moleculeStr;
     stem += "_" + methodStr;
     if (!Driver::ReportProperties(*outcome, mol, properties, stem)) {
-      Integrals::LibInt::CloseLibInt();
       return 1;
     }
   }
   } catch (const std::exception &e) {
     fmt::print(fg(fmt::color::crimson), "The calculation failed: {}\n",
                e.what());
-    Integrals::LibInt::CloseLibInt();
     return 1;
   }
-
-  Integrals::LibInt::CloseLibInt();
 
   if (Profile::IsEnabled())
     fmt::print("\n{}", Profile::Report());

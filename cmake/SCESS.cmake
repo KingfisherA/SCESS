@@ -15,6 +15,7 @@ add_executable(SCESS
   ${SCESS_SRC_DIR}/SCESS/TestsStructure.cpp
 )
 scess_target_defaults(SCESS)
+scess_target_pch(SCESS)
 
 target_link_libraries(SCESS PRIVATE
   QuantumSCESS

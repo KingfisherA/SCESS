@@ -74,7 +74,7 @@ endif()
 
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 # SCESS has no C++20 modules: don't scan every source for them, which preprocesses it a second time
-# (with libint2's and Eigen's headers, that took more memory than an 8 GB machine has with MSVC)
+# (with Eigen's headers, that took more memory than an 8 GB machine has with MSVC)
 set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
@@ -102,38 +102,20 @@ find_package(Boost CONFIG REQUIRED COMPONENTS filesystem)
 find_package(fmt CONFIG REQUIRED)
 
 if(WIN32)
-  # libint2, Libxc, OpenBLAS (LAPACK) and libcint from Scripts/Install-Dependencies.ps1
+  # Libxc, OpenBLAS (LAPACK) and libcint from Scripts/Install-Dependencies.ps1
   include(SCESSWindowsDependencies)
 else()
-  # Libint2 comes only from SCESS_LIBINT2_ROOT (the static build, lib/libint2.a), never from a system
-  # install. Libint2_DIR is cleared first so a stale cached path (e.g. /usr/local) cannot win. On Linux,
-  # Scripts/Install-Dependencies.sh builds it (angular momentum 6) into ~/opt/libint2-am6.
-  # When cross-compiling (cmake.sh --arch x64 on an ARM64 machine), libint2, libcint and Libxc are
-  # looked for in ~/opt/<processor> (~/opt/x86_64: Install-Dependencies.sh --arch x64) instead of ~/opt.
+  # When cross-compiling (cmake.sh --arch x64 on an ARM64 machine), libcint and Libxc are looked for in
+  # ~/opt/<processor> (~/opt/x86_64: Install-Dependencies.sh --arch x64) instead of ~/opt.
   if(CMAKE_SYSTEM_PROCESSOR STREQUAL CMAKE_HOST_SYSTEM_PROCESSOR)
     set(SCESS_DEPS_DEFAULT_PREFIX "$ENV{HOME}/opt")
   else()
     set(SCESS_DEPS_DEFAULT_PREFIX "$ENV{HOME}/opt/${CMAKE_SYSTEM_PROCESSOR}")
   endif()
-  if(APPLE)
-    set(SCESS_LIBINT2_DEFAULT_ROOT "${SCESS_DEPS_DEFAULT_PREFIX}/libint2-am7")
-  else()
-    set(SCESS_LIBINT2_DEFAULT_ROOT "${SCESS_DEPS_DEFAULT_PREFIX}/libint2-am6")
-  endif()
-  set(SCESS_LIBINT2_ROOT "${SCESS_LIBINT2_DEFAULT_ROOT}" CACHE PATH "Libint2 install prefix")
-  unset(Libint2_DIR CACHE)
-  find_package(Libint2 CONFIG REQUIRED NO_DEFAULT_PATH PATHS "${SCESS_LIBINT2_ROOT}")
-  if(NOT TARGET Libint2::int-static)
-    message(FATAL_ERROR "Libint2 in ${SCESS_LIBINT2_ROOT} does not provide the static library (Libint2::int-static)")
-  endif()
-  # Apple clang searches /usr/local/include before every -isystem directory, so the headers of an older libint2
-  # installed there would shadow these ones (and not match this libint2.a: the first integral then crashes). Passing
-  # them with -I puts them first.
-  set_property(TARGET Libint2::int-static PROPERTY SYSTEM OFF)
-  message(STATUS "Using Libint2 ${Libint2_VERSION} from: ${Libint2_DIR}")
 
-  # libcint provides the spinor integrals for Dirac-Hartree-Fock. Like Libint2 it comes only from its static build
-  # (Scripts/Build_libcint.sh), never from a system install or the copy bundled with PySCF.
+  # libcint provides all the Gaussian integrals (Hartree-Fock, gradients, F12 and the Dirac-Hartree-Fock spinors).
+  # It comes only from its static build (Scripts/Build_libcint.sh, with the F12 integrals), never from a system
+  # install or the copy bundled with PySCF, which is built without them.
   set(SCESS_LIBCINT_ROOT "${SCESS_DEPS_DEFAULT_PREFIX}/libcint" CACHE PATH "libcint install prefix")
   unset(SCESS_LIBCINT_INCLUDE_DIR CACHE)
   unset(SCESS_LIBCINT_LIBRARY CACHE)
@@ -143,6 +125,12 @@ else()
   if(NOT SCESS_LIBCINT_INCLUDE_DIR OR NOT SCESS_LIBCINT_LIBRARY)
     message(FATAL_ERROR "libcint was not found in ${SCESS_LIBCINT_ROOT}: build it with Scripts/Build_libcint.sh "
                         "(or set SCESS_LIBCINT_ROOT to its install prefix)")
+  endif()
+  # A libcint built for an earlier SCESS (DHF only) lacks the F12 integrals, which then fail only at the link
+  file(STRINGS "${SCESS_LIBCINT_LIBRARY}" SCESS_LIBCINT_F12 LIMIT_COUNT 1 REGEX "int2e_stg_sph")
+  if(NOT SCESS_LIBCINT_F12)
+    message(FATAL_ERROR "${SCESS_LIBCINT_LIBRARY} was built without the F12 integrals (WITH_F12): rebuild it with "
+                        "Scripts/Build_libcint.sh")
   endif()
   add_library(libcint::cint STATIC IMPORTED)
   set_target_properties(libcint::cint PROPERTIES

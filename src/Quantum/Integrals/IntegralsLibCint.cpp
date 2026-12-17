@@ -1,5 +1,4 @@
 #include <Quantum/Q_PCH.h>
-#include <libint2.hpp>
 #include <fmt/format.h>
 //
 #include "IntegralsLibCint.h"
@@ -45,17 +44,18 @@ namespace SCESS::Integrals::LibCint {
             return std::tgamma(n1) / (2.0 * std::pow(a, n1));
         }
         //
-        //The coefficients of a contraction normalised in libcint's convention: libcint multiplies each primitive
-        //r^l exp(-a r^2) by its radial normalisation and needs sum_ij c_i c_j <r^l e_i|r^l e_j>_radial = 1. Libint2's
-        //primitive normalisation differs from this only by a factor depending on l, so renormalising its
-        //coefficients gives libcint's.
+        //The coefficients of a contraction in libcint's convention: libcint multiplies each primitive r^l exp(-a r^2)
+        //by its coefficient alone and needs sum_ij c_i c_j <r^l e_i|r^l e_j>_radial = 1. The file's coefficients are
+        //for normalised primitives, so each is multiplied by its primitive's radial normalisation first.
         std::vector<double> NormaliseContraction(int l, const std::vector<double> &alpha,
-                                                 const std::vector<double> &coeffs) {
+                                                 const std::vector<double> &fileCoeffs) {
+            std::vector<double> result(fileCoeffs);
+            for (size_t i = 0; i < alpha.size(); i++)
+                result[i] /= std::sqrt(GaussianIntegral(2 * l + 2, 2.0 * alpha[i]));
             double norm = 0.0;
             for (size_t i = 0; i < alpha.size(); i++)
                 for (size_t j = 0; j < alpha.size(); j++)
-                    norm += coeffs[i] * coeffs[j] * GaussianIntegral(2 * l + 2, alpha[i] + alpha[j]);
-            std::vector<double> result(coeffs);
+                    norm += result[i] * result[j] * GaussianIntegral(2 * l + 2, alpha[i] + alpha[j]);
             for (double &c: result)
                 c /= std::sqrt(norm);
             return result;
@@ -149,8 +149,7 @@ namespace SCESS::Integrals::LibCint {
         return BuildCintBasis(basisSet.GetShells(), mol, nuclearModel);
     }
     //
-    CintBasis BuildCintBasis(const std::vector<libint2::Shell> &shells, const Molecule &mol,
-                             NuclearModel nuclearModel) {
+    CintBasis BuildCintBasis(const std::vector<Shell> &shells, const Molecule &mol, NuclearModel nuclearModel) {
         CintBasis basis;
         basis.nuclearModel = nuclearModel;
         basis.env.assign(PTR_ENV_START, 0.0);
@@ -171,30 +170,20 @@ namespace SCESS::Integrals::LibCint {
                              });
         }
 
-        //The shells of a basis set are made atom by atom, so they are matched to the atoms by their centres
-        auto AtomOf = [&](const std::array<double, 3> &O) {
-            for (int a = 0; a < basis.nAtoms; a++)
-                if ((atoms[a].GetPos() - Vector3d(O[0], O[1], O[2])).norm() < 1e-8)
-                    return a;
-            throw std::logic_error("A basis function is not centred on an atom");
-        };
-
         basis.shellOffsets.push_back(0);
-        for (const libint2::Shell &shell: shells) {
-            if (shell.contr.size() != 1)
-                throw std::logic_error("Expected the general contractions to be split into separate shells");
-            const int l = shell.contr[0].l;
-            const int nPrim = (int) shell.alpha.size();
+        for (const Shell &shell: shells) {
+            if (shell.atom >= atoms.size() || (atoms[shell.atom].GetPos() - shell.centre).norm() > 1e-8)
+                throw std::logic_error("A basis function is not centred on its atom");
+            const int l = shell.l;
+            const int nPrim = (int) shell.nprim();
 
             const int ptrExp = (int) basis.env.size();
-            basis.env.insert(basis.env.end(), shell.alpha.begin(), shell.alpha.end());
+            basis.env.insert(basis.env.end(), shell.exponents.begin(), shell.exponents.end());
             const int ptrCoeff = (int) basis.env.size();
-            const std::vector<double> alpha(shell.alpha.begin(), shell.alpha.end());
-            const std::vector<double> coeffs(shell.contr[0].coeff.begin(), shell.contr[0].coeff.end());
-            const std::vector<double> norm = NormaliseContraction(l, alpha, coeffs);
+            const std::vector<double> norm = NormaliseContraction(l, shell.exponents, shell.coefficients);
             basis.env.insert(basis.env.end(), norm.begin(), norm.end());
 
-            basis.bas.insert(basis.bas.end(), {AtomOf(shell.O), l, nPrim, 1, 0, ptrExp, ptrCoeff, 0});
+            basis.bas.insert(basis.bas.end(), {(int) shell.atom, l, nPrim, 1, 0, ptrExp, ptrCoeff, 0});
             basis.nShells++;
             basis.shellOffsets.push_back(basis.shellOffsets.back() + CINTcgto_spinor(basis.nShells - 1,
                                                                                          basis.bas.data()));

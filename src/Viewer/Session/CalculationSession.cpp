@@ -296,11 +296,11 @@ namespace SCESS::Viewer {
                 it->second.error = "No molecule";
             else
                 try {
-                    const auto shells = BasisLibrary::LoadShells(basis, mMolecule->GetAtomsLibInt());
+                    const auto shells = BasisLibrary::LoadShells(basis, mMolecule->GetAtoms());
                     it->second.shells = shells.size();
                     for (const auto &shell: shells) {
                         it->second.functions += shell.size();
-                        it->second.spinors += 4 * shell.contr[0].l + 2;
+                        it->second.spinors += 4 * shell.l + 2;
                     }
                 } catch (const std::exception &e) {
                     it->second.error = e.what();

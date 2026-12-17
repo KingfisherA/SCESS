@@ -4,6 +4,10 @@ How SCESS was made to build and run on Windows ARM64 (December 2026), following 
 (Dahlia's `WindowsPort.md`) and Space Visualiser's (its `WindowsPort.md`). Windows x64 is the next
 step, after Dahlia's.
 
+> **Since this port, SCESS uses libcint for every integral and no longer needs libint2.** The libint2 build described
+> below has been removed from `Scripts/Install-Dependencies.ps1` and the CMake files; libcint is now built with its
+> F12 integrals (`WITH_F12`). This document records the port as it was done.
+
 ## Toolchain and dependencies
 
 | Piece | How |

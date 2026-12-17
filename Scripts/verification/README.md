@@ -13,7 +13,7 @@ Run everything from this directory, because `mp2f12_port.py` and `gamma_scan.py`
 | `ci_check.py` | FCI Slater–Condon rules and phase algorithm vs PySCF (LiH) | §6 |
 | `notation_check.py` | Chemists'/physicists' mismatch in CCSD-QMC[MP2-F12] (H₂) | §7.3 |
 | `cabs_check2.py` | CABS canonicalisation and CABS singles (H₂O; edit `geom` for H₂) | §8.1 |
-| `f12_ints.py` | Gaussian-geminal integrals from PySCF range-separated ERIs; run it directly for self-tests | §8 |
+| `f12_ints.py` | F12 integrals from PySCF range-separated ERIs: the exact Slater-type geminal (as libcint evaluates it) and the former 6-Gaussian fit; run it directly for self-tests | §8 |
 | `mp2f12_port.py` | MP2-F12 port, Fock trace bug, independent B, optimised energies | §8 |
 | `ccsdf12b_check.py` | CCSD-F12b: PySCF RCCSD with the geminal couplings added to its amplitude update and energy | — |
 | `geomopt_check.py` | Reference SCF gradients and RHF/UHF/MP2 minima (PySCF gradients minimised with SciPy) for the gradient and GDIIS tests in `Tests.cpp`; needs `scipy` | — |
@@ -36,10 +36,10 @@ python3 cc_check.py
 python3 ci_check.py
 python3 notation_check.py
 python3 cabs_check2.py
-python3 f12_ints.py                 # self-tests, ~1 s
+python3 f12_ints.py                 # self-tests, ~20 s
 python3 mp2f12_port.py H2           # ~5 s
-python3 mp2f12_port.py H2O          # ~3.5 min
-python3 gamma_scan.py               # ~30 s
+python3 mp2f12_port.py H2O          # ~4 min
+python3 gamma_scan.py               # ~2 min
 python3 ccsdf12b_check.py H2        # ~5 s; also H2O (a few minutes)
 python3 geomopt_check.py            # ~2 s
 python3 uff_check.py                # ~1 s, needs rdkit

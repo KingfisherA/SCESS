@@ -3,7 +3,6 @@
 #include <cfloat>
 #include <chrono>
 #include <cstdlib>
-#include <libint2.hpp>
 #include <fmt/format.h>
 //
 #include "DHF.h"
@@ -185,7 +184,7 @@ namespace SCESS::HF {
         if (console) {
             *console << "\n---Dirac-Hartree-Fock (Dirac-Coulomb)---\n";
             const bool cartesian = std::any_of(basisSet.GetShells().begin(), basisSet.GetShells().end(),
-                                               [](const libint2::Shell &s) { return !s.contr[0].pure; });
+                                               [](const Shell &s) { return !s.pure; });
             if (cartesian)
                 *console << "Note: the basis set has Cartesian shells, but the spinor functions are built from "
                         "pure (spherical) angular functions\n";

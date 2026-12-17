@@ -19,7 +19,6 @@ function(scess_target_defaults TARGET)
     RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/${TARGET}
   )
   target_compile_definitions(${TARGET} PRIVATE
-    LIBINT2_CPLUSPLUS_STD=2020
     $<$<PLATFORM_ID:Linux>:OS_LINUX>
     $<$<PLATFORM_ID:Windows>:OS_WINDOWS>
     $<$<CONFIG:Debug>:CONFIG_DEBUG _DEBUG>
@@ -82,6 +81,33 @@ function(scess_copy_runtime_dlls TARGET)
   )
   add_dependencies(${TARGET}RuntimeDlls ${TARGET})
 endfunction()
+
+# Precompiled header for a target's C++ sources.
+#
+#   scess_target_pch(<target>)
+#
+# The standard library, Eigen (dense and Tensor), nlohmann/json and SCESS's Tensor headers are
+# parsed once per target rather than once per source. Every source of the target is compiled with the header, whether it includes
+# these or not. Each target builds its own: QuantumSCESS and SCESS are compiled with different
+# definitions and flags, which a shared one would have to match. A change to a header listed here
+# recompiles the whole target.
+function(scess_target_pch TARGET)
+  target_precompile_headers(${TARGET} PRIVATE
+    "$<$<COMPILE_LANGUAGE:CXX>:${SCESS_SRC_DIR}/Quantum/Q_PCH.h>"
+    "$<$<COMPILE_LANGUAGE:CXX>:${SCESS_SRC_DIR}/Tensor/TensorEinsum.h>"
+    "$<$<COMPILE_LANGUAGE:CXX>:${SCESS_SRC_DIR}/Tensor/TensorSlice.h>"
+  )
+endfunction()
+
+# ccache (cmake.sh's compiler launcher) refuses to cache a compile that uses a precompiled header
+# unless told that the header's definitions and __DATE__/__TIME__ may be ignored. ccache 4.8 and
+# later read such settings from its command line, so they go in the launcher rather than the
+# user's ccache.conf.
+foreach(LANG C CXX)
+  if(CMAKE_${LANG}_COMPILER_LAUNCHER MATCHES "ccache$")
+    set(CMAKE_${LANG}_COMPILER_LAUNCHER ${CMAKE_${LANG}_COMPILER_LAUNCHER} sloppiness=pch_defines,time_macros)
+  endif()
+endforeach()
 
 # Optimisation settings for the numerical code (QuantumSCESS), in Release builds only.
 #

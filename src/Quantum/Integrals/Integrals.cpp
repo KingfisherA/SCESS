@@ -2,14 +2,13 @@
 // Code modified from https://github.com/ifilot/pyqint.git
 
 #include <Quantum/Q_PCH.h>
-#include <libint2.hpp>
 #include <memory_resource>
 //
 #include "Dahlia/Tools/Threading.h"
 //
 #include "IntegralTransforms.h"
+#include "IntegralsCint.h"
 #include "IntegralsF12.h"
-#include "IntegralsLibInt.h"
 #include "Integrals.h"
 #include "Quantum/Basis/BasisSet.h"
 #include "Quantum/Basis/CGF.h"
@@ -31,16 +30,11 @@ MolInts EvaluateMolecularIntegrals(const BasisSet &basisSet,
   if (!basisSet.HasShells())
     return EvaluateMolecularIntegralsCGF(basisSet, atoms, thread);
 
-  std::vector<libint2::Atom> libintAtoms(atoms.size());
-  for (size_t i = 0; i < atoms.size(); i++)
-    libintAtoms[i] = {atoms[i].GetCharge(), atoms[i].GetPos().x(),
-                      atoms[i].GetPos().y(), atoms[i].GetPos().z()};
-
-  const libint2::BasisSet shells(basisSet.GetShells());
+  const Cint::Basis basis(basisSet.GetShells(), atoms);
   MolInts mints;
-  mints.S = LibInt::CalculateOverlapMatrix(shells);
-  mints.T = LibInt::CalculateKineticMatrix(shells);
-  mints.V = LibInt::CalculateNuclearMatrix(shells, libintAtoms);
+  mints.S = Cint::OneElectronMatrix(basis, Cint::OneElectron::Overlap);
+  mints.T = Cint::OneElectronMatrix(basis, Cint::OneElectron::Kinetic);
+  mints.V = Cint::OneElectronMatrix(basis, Cint::OneElectron::Nuclear);
   if (thread && thread->ShouldStop())
     return {};
 
@@ -54,8 +48,8 @@ MolInts EvaluateMolecularIntegrals(const BasisSet &basisSet,
 //
 Eigen::MatrixXd OverlapMatrix(const BasisSet &basisSet) {
   if (basisSet.HasShells())
-    return LibInt::CalculateOverlapMatrix(
-        libint2::BasisSet(basisSet.GetShells()));
+    return Cint::OneElectronMatrix(Cint::Basis(basisSet.GetShells()),
+                                   Cint::OneElectron::Overlap);
   const auto n = (Eigen::Index)basisSet.GetNoCGFs();
   Eigen::MatrixXd S(n, n);
   for (Eigen::Index i = 0; i < n; i++)
@@ -68,9 +62,10 @@ std::array<Eigen::MatrixXd, 3> DipoleIntegrals(const BasisSet &basisSet,
                                                const Eigen::Vector3d &origin) {
   if (!basisSet.HasShells())
     throw std::runtime_error(
-        "Dipole integrals need a basis set loaded by name (libint2 shells)");
-  return LibInt::CalculateDipoleMatrices(
-      libint2::BasisSet(basisSet.GetShells()), origin);
+        "Dipole integrals need a basis set loaded by name (with shells)");
+  std::vector<Eigen::MatrixXd> r = Cint::OneElectronMatrices(
+      Cint::Basis(basisSet.GetShells()), Cint::OneElectron::Dipole, origin);
+  return {std::move(r[0]), std::move(r[1]), std::move(r[2])};
 }
 
 MolInts EvaluateMolecularIntegralsCGF(const BasisSet &basisSet,

@@ -3,13 +3,11 @@
 #include <vector>
 #include <Eigen/Core>
 #include <unsupported/Eigen/CXX11/Tensor>
+//
+#include "Quantum/Basis/Shell.h"
 
 namespace DH {
     class Thread;
-}
-
-namespace libint2 {
-    struct Shell;
 }
 
 namespace SCESS {
@@ -63,9 +61,8 @@ namespace SCESS::Integrals::LibCint {
     //The shells of the basis set (contracted as in the basis set file), renormalised in libcint's convention. The
     //spinor functions are always built from pure angular functions, even where the basis set uses Cartesian shells.
     CintBasis BuildCintBasis(const BasisSet &basisSet, const Molecule &mol, NuclearModel nuclearModel);
-    //The same from libint2 shells (each centred on an atom of mol, with one contraction)
-    CintBasis BuildCintBasis(const std::vector<libint2::Shell> &shells, const Molecule &mol,
-                             NuclearModel nuclearModel);
+    //The same from shells, each on an atom of mol (Shell::atom indexes its atoms)
+    CintBasis BuildCintBasis(const std::vector<Shell> &shells, const Molecule &mol, NuclearModel nuclearModel);
     //
     enum class OneElectron {
         //<i|j>

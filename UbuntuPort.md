@@ -4,6 +4,10 @@ How SCESS was built and run on Ubuntu Linux (December 2026), following Dahlia's 
 Visualiser's ports (their `UbuntuPort.md`). Tested on Ubuntu 26.04.1 LTS, **ARM64** (aarch64), in a
 VMware Fusion VM on a MacBook Pro (6 cores, 8 GB of memory).
 
+> **Since this port, SCESS uses libcint for every integral and no longer needs libint2.** The libint2 build described
+> below has been removed from `Scripts/Install-Dependencies.sh` and the CMake files; libcint is now built with its
+> F12 integrals (`WITH_F12`). This document records the port as it was done.
+
 ## Toolchain and dependencies
 
 | Piece | How |

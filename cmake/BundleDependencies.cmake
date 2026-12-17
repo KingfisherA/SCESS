@@ -5,7 +5,7 @@
 #   cmake -DAPP=<path/to/X.app> -DREFERENCE=<executable> -P BundleDependencies.cmake
 #
 # REFERENCE is the same program built outside the bundle: it still has the build tree's rpaths, so
-# its @rpath dependencies (libQuantumSCESS, libDahlia, libint2) can be resolved.
+# its @rpath dependencies (libQuantumSCESS, libDahlia) can be resolved.
 
 if(NOT APP OR NOT IS_DIRECTORY "${APP}")
   message(FATAL_ERROR "BundleDependencies: APP must be an existing .app bundle (got '${APP}')")

@@ -2,7 +2,8 @@
 #include<vector>
 #include<unordered_set>
 #include<unordered_map>
-#include<libint2.hpp>
+#include<string>
+#include<Eigen/Core>
 
 //
 //
@@ -116,7 +117,6 @@ namespace SCESS {
         const size_t GetNoAtoms() const {
             return mAtoms.size();
         }
-        std::vector<libint2::Atom> GetAtomsLibInt() const;
         //
         //The squared distance between atoms where a bond is considered in bohr radii
         void ConstructBonding(double tolerance2 = 0.5);

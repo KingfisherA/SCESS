@@ -3,15 +3,12 @@
 #include <boost/algorithm/string/replace.hpp>
 //
 #include "Resources/AssetFolder.h"
-#include <libint2/basis.h>
-#include <libint2/config.h>
-#include <libint2/engine.h>
-#include <libint2/cgshell_ordering.h>
 //
 #include "Quantum/Molecule.h"
 #include "Quantum/Basis/BasisSet.h"
 #include "Quantum/HF/HF.h"
 #include "Quantum/Integrals/Integrals.h"
+#include "Quantum/Integrals/IntegralsCint.h"
 #include "Utilities/Utilities.h"
 
 //
@@ -136,16 +133,17 @@ namespace SCESS
         return nlohmann::json::parse(jsonFile);
     }
     //
-    std::vector<libint2::Shell> BasisLibrary::LoadShells(const std::string &name,
-                                                         const std::vector<libint2::Atom> &atoms)
+    std::vector<Shell> BasisLibrary::LoadShells(const std::string &name, const std::vector<Atom> &atoms)
     {
         const nlohmann::json basisSet = LoadJSON(name);
         const nlohmann::json &elements = basisSet.at("elements");
+        const int maxL = Integrals::Cint::MaxAngularMomentum();
 
-        std::vector<libint2::Shell> shells;
-        for (const libint2::Atom &atom : atoms)
+        std::vector<Shell> shells;
+        for (size_t atomIdx = 0; atomIdx < atoms.size(); atomIdx++)
         {
-            const std::string Z = std::to_string(atom.atomic_number);
+            const Atom &atom = atoms[atomIdx];
+            const std::string Z = std::to_string(atom.GetCharge());
             if (!elements.contains(Z) || !elements.at(Z).contains("electron_shells"))
                 throw std::runtime_error("The basis set " + name + " has no functions for the element Z = " + Z);
 
@@ -163,23 +161,25 @@ namespace SCESS
                 for (size_t j = 0; j < coefficients.size(); j++)
                 {
                     const int l = angMomenta[angMomenta.size() > 1 ? j : 0].get<int>();
-                    if (l > LIBINT_MAX_AM)
+                    if (l > maxL)
                         throw std::runtime_error("The basis set " + name + " has functions of angular momentum " +
-                                                 std::to_string(l) + " but libint2 was built with a maximum of " +
-                                                 std::to_string(LIBINT_MAX_AM));
+                                                 std::to_string(l) + " but the integrals support at most " +
+                                                 std::to_string(maxL));
 
-                    libint2::svector<double> alpha, coeffs;
+                    Shell s;
+                    s.l = l;
+                    s.pure = pure;
+                    s.centre = atom.GetPos();
+                    s.atom = atomIdx;
                     for (size_t k = 0; k < coefficients[j].size(); k++)
                     {
                         const double coefficient = std::stod(coefficients[j][k].get<std::string>());
                         if (coefficient == 0.0)
                             continue;
-                        alpha.push_back(std::stod(exponents[k].get<std::string>()));
-                        coeffs.push_back(coefficient);
+                        s.exponents.push_back(std::stod(exponents[k].get<std::string>()));
+                        s.coefficients.push_back(coefficient);
                     }
-
-                    shells.emplace_back(alpha, libint2::svector<libint2::Shell::Contraction>{{l, pure, coeffs}},
-                                        std::array<double, 3>{atom.x, atom.y, atom.z});
+                    shells.push_back(std::move(s));
                 }
             }
         }
@@ -266,7 +266,7 @@ namespace SCESS
 
         if (trackShells)
         {
-            const std::vector<libint2::Shell> shells = BasisLibrary::LoadShells(basisSetName, mol.GetAtomsLibInt());
+            const std::vector<Shell> shells = BasisLibrary::LoadShells(basisSetName, mol.GetAtoms());
             mShells.insert(mShells.end(), shells.begin(), shells.end());
             BuildCartesianToSpherical();
         }
@@ -290,35 +290,19 @@ namespace SCESS
             return result;
         };
 
-        size_t nFunctions = 0, maxPrim = 0;
-        int maxL = 0;
-        for (const libint2::Shell &shell : mShells)
-        {
+        size_t nFunctions = 0;
+        for (const Shell &shell : mShells)
             nFunctions += shell.size();
-            maxPrim = std::max(maxPrim, shell.nprim());
-            maxL = std::max(maxL, shell.contr[0].l);
-        }
-
         mCartesianToSpherical = Eigen::MatrixXd::Zero((Eigen::Index) mBasisFuncs.size(), (Eigen::Index) nFunctions);
-        libint2::Engine engine(libint2::Operator::overlap, maxPrim, maxL, 0);
-        const auto &results = engine.results();
 
         Eigen::Index cgf0 = 0, f0 = 0;
-        for (const libint2::Shell &shell : mShells)
+        for (const Shell &shell : mShells)
         {
-            const int l = shell.contr[0].l;
-            libint2::Shell cartesian = shell;
-            cartesian.contr[0].pure = false;
-            const Eigen::Index nCart = (Eigen::Index) cartesian.size(), nFunc = (Eigen::Index) shell.size();
-
-            //Express the shell's functions in libint2's Cartesian functions of the same contraction,
-            //phi_s = sum_c B(c, s) phi_c, from S_cc B = S_cs
-            using RowMatrix = Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>;
-            engine.compute(cartesian, cartesian);
-            const RowMatrix S_cc = Eigen::Map<const RowMatrix>(results[0], nCart, nCart);
-            engine.compute(cartesian, shell);
-            const RowMatrix S_cs = Eigen::Map<const RowMatrix>(results[0], nCart, nFunc);
-            const Eigen::MatrixXd B = S_cc.ldlt().solve(Eigen::MatrixXd(S_cs));
+            const int l = shell.l;
+            const Eigen::Index nCart = (l + 1) * (l + 2) / 2, nFunc = (Eigen::Index) shell.size();
+            //The shell's functions in libcint's Cartesian functions of the same contraction, phi_s = sum_c B(c, s) g_c
+            const Eigen::MatrixXd B = shell.pure ? Integrals::Cint::CartesianToSolidHarmonic(l)
+                                                 : Eigen::MatrixXd(Eigen::MatrixXd::Identity(nCart, nCart));
 
             //CGF order of the Cartesian components, as in LoadAndAddBasisSet
             auto CGFIndex = [l](int a, int b) {
@@ -333,19 +317,24 @@ namespace SCESS
                 throw std::logic_error("Invalid Cartesian component");
             };
 
-            //libint2 normalises the contraction of x^l and gives every component the coefficients of x^l, whereas
-            //every CGF component has normalised primitives (and the contraction is as in the file):
-            //  phi_abc(libint2) = R sqrt((2a-1)!!(2b-1)!!(2c-1)!! / (2l-1)!!) phi_abc(CGF)
-            const double R = 1.0 / std::sqrt(Integrals::OverlapCGF(mBasisFuncs[cgf0 + CGFIndex(l, 0)],
-                                                                    mBasisFuncs[cgf0 + CGFIndex(l, 0)]));
+            //libcint's Cartesian functions share one contraction, x^a y^b z^c R(r), whereas every CGF component has
+            //normalised primitives (and the contraction of the file). The CGF x^a y^b z^c is
+            //sqrt((2l-1)!! / ((2a-1)!!(2b-1)!!(2c-1)!!)) times the CGF x^l with its powers replaced, and both have
+            //the same radial dependence, so
+            //  g_abc = R sqrt((2a-1)!!(2b-1)!!(2c-1)!! / (2l-1)!!) phi_abc(CGF),  R = |g_x^l| / |phi_x^l(CGF)|
+            const Eigen::Index leading = cgf0 + CGFIndex(l, 0);
+            const double R = std::sqrt(Integrals::Cint::CartesianLeadingNorm2(shell) /
+                                       Integrals::OverlapCGF(mBasisFuncs[leading], mBasisFuncs[leading]));
+            //libcint's Cartesian order: x descending, then y descending
             Eigen::Index c = 0;
-            int a, b, cz;
-            FOR_CART(a, b, cz, l)
-                const double scale = R * std::sqrt(DoubleFactorial(a) * DoubleFactorial(b) * DoubleFactorial(cz) /
-                                                   DoubleFactorial(l));
-                mCartesianToSpherical.row(cgf0 + CGFIndex(a, b)).segment(f0, nFunc) = scale * B.row(c);
-                c++;
-            END_FOR_CART
+            for (int a = l; a >= 0; a--)
+                for (int b = l - a; b >= 0; b--, c++)
+                {
+                    const int cz = l - a - b;
+                    const double scale = R * std::sqrt(DoubleFactorial(a) * DoubleFactorial(b) * DoubleFactorial(cz) /
+                                                       DoubleFactorial(l));
+                    mCartesianToSpherical.row(cgf0 + CGFIndex(a, b)).segment(f0, nFunc) = scale * B.row(c);
+                }
 
             cgf0 += nCart;
             f0 += nFunc;
@@ -363,15 +352,15 @@ namespace SCESS
     }
     //
     void F12BasisSet::AddBasisSets(const std::string &hfBasisSetName, const std::string &cabsBasisSetName,
-                                   const std::vector<libint2::Atom> &molecule)
+                                   const std::vector<Atom> &atoms)
     {
         mShells.clear();
         mHFShellsStartIdx = 0;
-        mShells = BasisLibrary::LoadShells(hfBasisSetName, molecule);
+        mShells = BasisLibrary::LoadShells(hfBasisSetName, atoms);
 
         mCABSShellsSetStartIdx = mShells.size();
 
-        const std::vector<libint2::Shell> cabsShells = BasisLibrary::LoadShells(cabsBasisSetName, molecule);
+        const std::vector<Shell> cabsShells = BasisLibrary::LoadShells(cabsBasisSetName, atoms);
         mShells.insert(mShells.end(), cabsShells.begin(), cabsShells.end());
 
         mNumOfFuncs = 0;
@@ -381,8 +370,7 @@ namespace SCESS
         {
             mNumOfFuncs += shell.size();
             mNumPrimitives = std::max(shell.nprim(), mNumPrimitives);
-            for (auto &&c : shell.contr)
-                mMaxL = std::max(c.l, mMaxL);
+            mMaxL = std::max(shell.l, mMaxL);
         }
     }
     //
