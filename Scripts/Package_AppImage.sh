@@ -58,8 +58,10 @@ if [ ! -d "$DEPS/libxc" ] || [ -z "$CINT_LIB" ] || ! grep -qa int2e_stg_sph "$CI
 fi
 
 # ---- SCESS ----------------------------------------------------------------------------------------
+# No C++ modules: without this the container's CMake (3.28) scans for them with clang-scan-deps,
+# which Ubuntu 24.04's clang package lacks
 DAHLIA_INSTALL_DIR="$OUT/dahlia" "$ROOT/cmake.sh" --arch "$ARCH" -S "$ROOT" -B "$OUT/build" -G Ninja \
-    -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr \
+    -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_CXX_SCAN_FOR_MODULES=OFF \
     "-DSCESS_DAHLIA_INSTALL_DIR=$OUT/dahlia" \
     "-DSCESS_LIBCINT_ROOT=$DEPS/libcint" \
     "-DSCESS_LIBXC_ROOT=$DEPS/libxc"
@@ -76,6 +78,8 @@ TOOLS="$OUT/tools"
 if [ "$ARCH" != "$HOST_ARCH" ]; then
     # The GTK plugin asks pkg-config where GTK's modules are: the amd64 packages'
     export PKG_CONFIG_LIBDIR="/usr/lib/$TRIPLET/pkgconfig:/usr/share/pkgconfig"
+    # and dpkg-architecture for the multiarch library folder: the target's, not the container's
+    export DEB_HOST_MULTIARCH="$TRIPLET"
 fi
 cd "$OUT"
 # The binaries were stripped by cmake --install --strip (LLVM's strip, which reads x64 binaries);

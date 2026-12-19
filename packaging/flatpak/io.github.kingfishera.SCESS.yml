@@ -106,6 +106,8 @@ modules:
     builddir: true
     config-opts:
       - -DCMAKE_BUILD_TYPE=Release
+      # No C++ modules (see Dahlia's dahlia.yml)
+      - -DCMAKE_CXX_SCAN_FOR_MODULES=OFF
       - -DSCESS_DAHLIA_INSTALL_DIR=/app
       - -DSCESS_LIBCINT_ROOT=/app
       - -DSCESS_LIBXC_ROOT=/app
