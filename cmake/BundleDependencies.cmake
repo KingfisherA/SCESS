@@ -98,6 +98,14 @@ foreach(FILE ${BUNDLED_FILES})
   relink("${FILE}" TRUE)
 endforeach()
 
+# Folder metadata Finder and Windows Explorer leave behind, copied with the Assets
+file(GLOB_RECURSE METADATA LIST_DIRECTORIES false
+  "${APP}/Contents/Resources/.DS_Store" "${APP}/Contents/Resources/._*"
+  "${APP}/Contents/Resources/Thumbs.db" "${APP}/Contents/Resources/desktop.ini")
+if(METADATA)
+  file(REMOVE ${METADATA})
+endif()
+
 # Ad-hoc sign the libraries, then the bundle, so its contents are sealed (and allowed to run on
 # Apple Silicon after being modified above)
 foreach(FILE ${BUNDLED_FILES})

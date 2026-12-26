@@ -113,14 +113,15 @@ endforeach()
 #
 #   scess_target_optimisations(<target>)
 #
-# SCESS_NATIVE_ARCH (default ON) compiles for the CPU doing the build (-mcpu=native on Arm,
-# -march=native elsewhere); turn it off for binaries that must run on other machines.
+# SCESS_NATIVE_ARCH (default OFF) compiles for the CPU doing the build (-mcpu=native on Arm,
+# -march=native elsewhere): faster on this machine, but the binaries may not run on others, so
+# packages are never made with it on.
 # SCESS_LTO (default ON) enables link-time optimisation, which lets the QMC loops inline the
 # Hamiltonian element evaluation and excitation generators from the other translation units.
 # -fno-math-errno lets the compiler vectorise loops calling sqrt, exp, log, etc. (Apple's toolchain
 # already defaults to it). Full -ffast-math is deliberately not used: the energies are converged to
 # 1e-10 hartrees and reassociated sums would change them.
-option(SCESS_NATIVE_ARCH "Compile the quantum chemistry code for the build machine's CPU" ON)
+option(SCESS_NATIVE_ARCH "Compile the quantum chemistry code for the build machine's CPU (not for packages)" OFF)
 option(SCESS_LTO "Use link-time optimisation for the quantum chemistry code" ON)
 if(MSVC AND SCESS_LTO)
   # QuantumSCESS.dll exports its symbols with WINDOWS_EXPORT_ALL_SYMBOLS, which reads them from the

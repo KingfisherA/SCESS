@@ -59,9 +59,11 @@ fi
 
 # ---- SCESS ----------------------------------------------------------------------------------------
 # No C++ modules: without this the container's CMake (3.28) scans for them with clang-scan-deps,
-# which Ubuntu 24.04's clang package lacks
+# which Ubuntu 24.04's clang package lacks. SCESS_NATIVE_ARCH is given because a build folder from an
+# earlier run keeps its old value.
 DAHLIA_INSTALL_DIR="$OUT/dahlia" "$ROOT/cmake.sh" --arch "$ARCH" -S "$ROOT" -B "$OUT/build" -G Ninja \
     -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_CXX_SCAN_FOR_MODULES=OFF \
+    -DSCESS_NATIVE_ARCH=OFF \
     "-DSCESS_DAHLIA_INSTALL_DIR=$OUT/dahlia" \
     "-DSCESS_LIBCINT_ROOT=$DEPS/libcint" \
     "-DSCESS_LIBXC_ROOT=$DEPS/libxc"

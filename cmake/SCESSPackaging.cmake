@@ -19,7 +19,8 @@
 # Libxc and libcint are linked statically, so the package doesn't need them. It depends on
 # Dahlia's libdahlia package (Dahlia's cmake/DahliaPackaging.cmake); the other library
 # dependencies (OpenBLAS, LAPACKE, GTK, Boost...) are worked out from the binaries by
-# dpkg-shlibdeps. Package from a Release build, against a Release install of Dahlia.
+# dpkg-shlibdeps. Package from a Release build, against a Release install of Dahlia, with
+# SCESS_NATIVE_ARCH off (the default): with it on, the package target only reports an error.
 #
 # Windows: bin\SCESS.exe and ViewerSCESS.exe with QuantumSCESS.dll and Dahlia.dll beside them
 # (Windows has no rpath), and share\scess\Assets; cmake/SCESSInstaller.cmake makes the installers.
@@ -47,7 +48,12 @@ endif()
 install(DIRECTORY ${SCESS_ASSETS_DIR}/
   DESTINATION ${CMAKE_INSTALL_DATADIR}/scess/Assets
   PATTERN "*.icns" EXCLUDE
-  PATTERN "*.ico" EXCLUDE)
+  PATTERN "*.ico" EXCLUDE
+  # Folder metadata macOS and Windows Explorer leave behind
+  PATTERN ".DS_Store" EXCLUDE
+  PATTERN "._*" EXCLUDE
+  PATTERN "Thumbs.db" EXCLUDE
+  PATTERN "desktop.ini" EXCLUDE)
 
 if(WIN32)
   include(SCESSInstaller)
@@ -65,6 +71,18 @@ install(FILES "${SCESS_ASSETS_DIR}/Icon/SCESS Icon.svg"
   DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps RENAME scess.svg)
 
 # ---- Package --------------------------------------------------------------------------------------
+if(SCESS_NATIVE_ARCH)
+  set(SCESS_DEB_PROBLEM "SCESS_NATIVE_ARCH is on, so the quantum chemistry code may only run on CPUs like this one. Configure with -DSCESS_NATIVE_ARCH=OFF.")
+  message(STATUS "Debian package (package target): unavailable: ${SCESS_DEB_PROBLEM}")
+  # From an earlier configure with it off: cpack would still use it
+  file(REMOVE ${PROJECT_BINARY_DIR}/CPackConfig.cmake)
+  add_custom_target(package
+    COMMAND ${CMAKE_COMMAND} -E echo "Cannot make the Debian package: ${SCESS_DEB_PROBLEM}"
+    COMMAND ${CMAKE_COMMAND} -E false
+    VERBATIM)
+  return()
+endif()
+
 set(SCESS_PACKAGE_MAINTAINER "Kingfishera" CACHE STRING
   "Maintainer field of the Debian package, e.g. \"Name <email>\"")
 

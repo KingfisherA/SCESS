@@ -14,9 +14,9 @@
 # build/dmgbuild-venv, which needs Python 3.11 or later (brew install python) and the network.
 #
 # The app is signed ad hoc, not with a Developer ID, and is not notarized: macOS asks the first
-# time it is opened, and it must be allowed in System Settings > Privacy & Security. With
-# SCESS_NATIVE_ARCH on (the default), the quantum chemistry code is compiled for this Mac's CPU, and
-# may not run on older Macs: configure with -DSCESS_NATIVE_ARCH=OFF for an image to give away.
+# time it is opened, and it must be allowed in System Settings > Privacy & Security. The
+# image is only made with SCESS_NATIVE_ARCH off (the default): with it on, the quantum chemistry code
+# is compiled for this Mac's CPU, and may not run on older Macs.
 
 set(SCESS_DMG_DIR ${PROJECT_SOURCE_DIR}/src/Viewer/Platform/macOS/DMG)
 set(SCESS_DMGBUILD_VERSION 2.0.0)
@@ -52,6 +52,8 @@ endif()
 set(SCESS_DMG_PROBLEM "")
 if(NOT CMAKE_BUILD_TYPE STREQUAL "Release")
   set(SCESS_DMG_PROBLEM "the disk image is made from Release builds, and this is a ${CMAKE_BUILD_TYPE} build. Configure with -DCMAKE_BUILD_TYPE=Release (Scripts/Build.sh Release).")
+elseif(SCESS_NATIVE_ARCH)
+  set(SCESS_DMG_PROBLEM "SCESS_NATIVE_ARCH is on, so the app may only run on Macs with this Mac's CPU or newer. Configure with -DSCESS_NATIVE_ARCH=OFF.")
 elseif(NOT SCESS_DMGBUILD AND NOT Python3_Interpreter_FOUND)
   set(SCESS_DMG_PROBLEM "dmgbuild needs Python 3.11 or later, which was not found. Install it (brew install python) and configure again, or install dmgbuild and set SCESS_DMGBUILD to it.")
 endif()
@@ -65,14 +67,7 @@ if(SCESS_DMG_PROBLEM)
   return()
 endif()
 
-set(SCESS_DMG_NOTE_COMMAND "")
-if(SCESS_NATIVE_ARCH)
-  set(SCESS_DMG_NOTE "SCESS_NATIVE_ARCH is on, so the app in the disk image may run only on Macs with this Mac's CPU or newer. Configure with -DSCESS_NATIVE_ARCH=OFF for an image to give away.")
-  message(STATUS "macOS disk image (package target): ${SCESS_DMG} (${SCESS_DMG_NOTE})")
-  set(SCESS_DMG_NOTE_COMMAND COMMAND ${CMAKE_COMMAND} -E echo "Note: ${SCESS_DMG_NOTE}")
-else()
-  message(STATUS "macOS disk image (package target): ${SCESS_DMG}")
-endif()
+message(STATUS "macOS disk image (package target): ${SCESS_DMG}")
 
 add_custom_target(package
   COMMAND ${CMAKE_COMMAND}
@@ -86,7 +81,6 @@ add_custom_target(package
           -DBACKGROUND=${SCESS_DMG_DIR}/Background.tiff
           "-DICON=${SCESS_ASSETS_DIR}/Icon/SCESS Icon.icns"
           -P ${PROJECT_SOURCE_DIR}/cmake/MakeDmg.cmake
-  ${SCESS_DMG_NOTE_COMMAND}
   DEPENDS ${SCESS_DMGBUILD_DEPENDS}
   COMMENT "Making the SCESS disk image (${SCESS_DMG_ARCH})"
   VERBATIM

@@ -108,6 +108,8 @@ modules:
       - -DCMAKE_BUILD_TYPE=Release
       # No C++ modules (see Dahlia's dahlia.yml)
       - -DCMAKE_CXX_SCAN_FOR_MODULES=OFF
+      # For any CPU of the architecture, not only the building machine's
+      - -DSCESS_NATIVE_ARCH=OFF
       - -DSCESS_DAHLIA_INSTALL_DIR=/app
       - -DSCESS_LIBCINT_ROOT=/app
       - -DSCESS_LIBXC_ROOT=/app

@@ -290,7 +290,7 @@ With it on, `-mcpu=native`/`-march=native` would tie the quantum chemistry code 
 built it. x64 builds already have it off; for ARM64 a separate folder was configured:
 
 ```powershell
-./cmake.ps1 -S . -B build-arm64-package -DSCESS_NATIVE_ARCH=OFF
+./cmake.ps1 -S . -B build-arm64-package
 ./cmake.ps1 --build ./build-arm64-package --target package '--' -j 1
 ./cmake.ps1 --build ./build-x64 --target package '--' -j 1
 ```

@@ -116,9 +116,10 @@ compiler has to be deleted first. The equivalent commands are:
 
 In VS Code, the CMake Tools extension uses the same `build` folder (see `.vscode/settings.json`).
 
-Release builds of the quantum chemistry library are compiled for the build machine's CPU with link-time
-optimisation. For binaries that must run on other machines, configure with `-DSCESS_NATIVE_ARCH=OFF` (and
-`-DSCESS_LTO=OFF` to skip link-time optimisation). Linux x64 builds made with `--arch` on an ARM64 machine (see
+Release builds of the quantum chemistry library use link-time optimisation (`-DSCESS_LTO=OFF` skips it) and run on
+any CPU of the architecture. To tune a build for your own machine, configure with `-DSCESS_NATIVE_ARCH=ON`: it may
+not run on other CPUs, so the `package` targets refuse to package it. A build folder configured when this was on by
+default keeps it on until it is configured with `-DSCESS_NATIVE_ARCH=OFF`. Linux x64 builds made with `--arch` on an ARM64 machine (see
 [x64 (AVX2)](#x64-avx2)) target AVX2 CPUs instead.
 
 Each target is built into its own folder:
@@ -260,11 +261,11 @@ symbols, which needs the object files' symbol tables); `SCESS_NATIVE_ARCH` works
 ### Installers
 `--target package` makes an installer with [Inno Setup](https://jrsoftware.org/isinfo.php) 6.7 or later
 (`winget install JRSoftware.InnoSetup`), for the build's architecture. It is made from a Release build with
-`SCESS_NATIVE_ARCH` off, so that the quantum chemistry code runs on any CPU of the architecture (x64 builds have it
-off already, and use AVX2):
+`SCESS_NATIVE_ARCH` off, so that the quantum chemistry code runs on any CPU of the architecture (it is off by
+default; x64 builds use AVX2):
 
 ```powershell
-./cmake.ps1 -S . -B build-arm64-package -DSCESS_NATIVE_ARCH=OFF   # ARM64
+./cmake.ps1 -S . -B build-arm64-package                    # ARM64
 ./cmake.ps1 --build ./build-arm64-package --target package '--' -j 2   # build-arm64-package/SCESS-1.0.0-arm64-Setup.exe
 ./cmake.ps1 -Arch x64 -S . -B build-x64                            # x64
 ./cmake.ps1 --build ./build-x64 --target package '--' -j 2         # build-x64/SCESS-1.0.0-x64-Setup.exe
@@ -303,8 +304,8 @@ into a Python virtual environment in `build/dmgbuild-venv`, which needs Python 3
 window's layout is in `src/Viewer/Platform/macOS/DMG/dmg_settings.py`, and its background is made
 by `Scripts/Generate_DmgBackground.sh` (needs Inkscape).
 
-With `SCESS_NATIVE_ARCH` on (the default), Release builds are compiled for the building Mac's CPU,
-so for an image to give to others, configure with `-DSCESS_NATIVE_ARCH=OFF`. The app is signed ad
+The image is only made with `SCESS_NATIVE_ARCH` off (the default), so that it does not depend on the
+building Mac's CPU. The app is signed ad
 hoc, not with a Developer ID, and is not notarized. So macOS will not open it the first time it is
 opened from a downloaded image: allow it in System Settings > Privacy & Security ("Open Anyway"),
 or run `xattr -dr com.apple.quarantine /Applications/SCESS.app`.

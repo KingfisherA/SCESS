@@ -1,14 +1,14 @@
 # Windows installers, made by Inno Setup 6.7 or later. Included from cmake/SCESSPackaging.cmake on
 # Windows, after the install rules.
 #
-#   ./cmake.ps1 -S . -B build-arm64-package -DSCESS_NATIVE_ARCH=OFF       # ARM64
+#   ./cmake.ps1 -S . -B build-arm64-package                               # ARM64
 #   ./cmake.ps1 --build build-arm64-package --target package
 #   ./cmake.ps1 -Arch x64 -S . -B build-x64                               # x64 (AVX2)
 #   ./cmake.ps1 --build build-x64 --target package
 #
 # makes SCESS-<version>-<arm64|x64>-Setup.exe in the build folder. The package target installs
 # SCESS into <build>/Installer, then compiles src/Viewer/Platform/Windows/Installer/SCESS.iss with
-# ISCC. Package from a Release build with SCESS_NATIVE_ARCH off (x64 builds have it off already):
+# ISCC. Package from a Release build with SCESS_NATIVE_ARCH off (the default):
 # with it on, the quantum chemistry code only runs on CPUs like the one that built it. The
 # installer:
 #
